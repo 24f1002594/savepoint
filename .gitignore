@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+.env
+.env.local
+*.log
+.DS_Store
+client/dev-dist/
+e2e/test-results/
+e2e/playwright-report/
+test-results/
+playwright/.cache/
+coverage/
+*.tsbuildinfo
+savepoint-project-code.zip
