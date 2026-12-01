@@ -1,0 +1,249 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CANDIDATE
+  RECRUITER
+}
+
+enum TestStatus {
+  DRAFT
+  PUBLISHED
+  ENDED
+}
+
+enum QuestionType {
+  MCQ
+  SHORT_TEXT
+}
+
+enum AttemptStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  SUBMITTED
+  EXPIRED
+  ENDED_BY_RECRUITER
+}
+
+enum AttemptEventType {
+  STARTED
+  OFFLINE_START
+  OFFLINE_END
+  TAKEOVER
+  LATE_ANSWER_FLAGGED
+  EXTENDED
+  ENDED
+  EXPIRED
+  SUBMITTED
+  FLAG_OVERRIDE
+  MANUAL_GRADED
+}
+
+enum OpStatus {
+  APPLIED
+  CONFLICT
+  REJECTED
+}
+
+enum ConflictResolution {
+  PENDING
+  CLIENT_CHOSEN
+  SERVER_CHOSEN
+  ACTIVE_DEVICE_WINS
+  SERVER_AUTHORITATIVE
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role     @default(CANDIDATE)
+  college      String?
+  branch       String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  devices          Device[]
+  createdTests     Test[]            @relation("CreatedTests")
+  attempts         Attempt[]
+  sessionSnapshots SessionSnapshot[]
+}
+
+model Device {
+  id         String   @id
+  userId     String
+  label      String
+  userAgent  String?
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Test {
+  id               String     @id @default(cuid())
+  title            String
+  roleTag          String
+  description      String
+  coverTone        String     @default("indigo")
+  durationSec      Int
+  extendedSec      Int        @default(0)
+  windowStart      DateTime
+  windowEnd        DateTime
+  status           TestStatus @default(DRAFT)
+  offlineBudgetSec Int        @default(600)
+  graceSec         Int        @default(30)
+  createdById      String
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  createdBy User       @relation("CreatedTests", fields: [createdById], references: [id])
+  questions Question[]
+  attempts  Attempt[]
+}
+
+model Question {
+  id            String       @id @default(cuid())
+  testId        String
+  order         Int
+  type          QuestionType
+  prompt        String
+  options       Json?
+  correctOption String?
+  marks         Int          @default(1)
+
+  test Test @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  @@index([testId, order])
+}
+
+model Attempt {
+  id                     String        @id @default(cuid())
+  candidateId            String
+  testId                 String
+  status                 AttemptStatus @default(IN_PROGRESS)
+  startedAt              DateTime      @default(now())
+  deadlineAt             DateTime
+  submittedAt            DateTime?
+  activeDeviceId         String
+  sessionEpoch           Int           @default(1)
+  score                  Int?
+  maxScore               Int?
+  offlineUsedMs          Int           @default(0)
+  lastHeartbeatAt        DateTime?
+  serverOfflineStartedAt DateTime?
+  hasFlaggedActivity     Boolean       @default(false)
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+
+  candidate User           @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  test      Test           @relation(fields: [testId], references: [id], onDelete: Cascade)
+  events    AttemptEvent[]
+
+  @@unique([candidateId, testId])
+  @@index([candidateId, testId])
+}
+
+model EntityField {
+  id              String   @id @default(cuid())
+  entityType      String
+  entityId        String
+  fieldKey        String
+  value           Json
+  version         Int      @default(1)
+  updatedByDevice String
+  updatedByEpoch  Int      @default(1)
+  updatedAt       DateTime @updatedAt
+  isFlagged       Boolean  @default(false)
+  flagReason      String?
+  flagOverride    String?
+  manualScore     Int?
+  graderNote      String?
+
+  @@unique([entityType, entityId, fieldKey])
+  @@index([entityType, entityId])
+}
+
+model AttemptEvent {
+  id        String           @id @default(cuid())
+  attemptId String
+  type      AttemptEventType
+  deviceId  String?
+  epoch     Int?
+  metadata  Json?
+  createdAt DateTime         @default(now())
+
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId, createdAt])
+}
+
+model OpsLog {
+  id             String   @id @default(cuid())
+  opId           String   @unique
+  entityType     String
+  entityId       String
+  fieldKey       String
+  value          Json
+  baseVersion    Int
+  appliedVersion Int
+  status         OpStatus
+  reason         String?
+  deviceId       String
+  epoch          Int
+  offlineMs      Int      @default(0)
+  flagged        Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  @@index([opId])
+  @@index([entityType, entityId])
+}
+
+model Conflict {
+  id            String             @id @default(cuid())
+  userId        String
+  entityType    String
+  entityId      String
+  fieldKey      String
+  policy        String
+  baseValue     Json?
+  serverValue   Json?
+  clientValue   Json?
+  resolvedValue Json?
+  resolution    ConflictResolution @default(PENDING)
+  deviceId      String
+  epoch         Int
+  explanation   String?
+  createdAt     DateTime           @default(now())
+  resolvedAt    DateTime?
+
+  @@index([userId, resolution])
+  @@index([entityType, entityId])
+}
+
+model SessionSnapshot {
+  id          String   @id @default(cuid())
+  userId      String
+  deviceId    String
+  deviceLabel String   @default("Browser")
+  workflow    String
+  entityId    String
+  step        Int      @default(0)
+  uiState     Json
+  transient   Json
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@index([userId, deviceId])
+}

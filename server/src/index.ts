@@ -1,0 +1,139 @@
+import dotenv from 'dotenv';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import { initSocketServer } from './sync/socket.js';
+import { authRouter } from './modules/auth/auth.routes.js';
+import { testsRouter } from './modules/tests/tests.routes.js';
+import { attemptsRouter } from './modules/attempts/attempts.routes.js';
+import { opsRouter } from './modules/entities/ops.routes.js';
+import { snapshotsRouter } from './modules/snapshots/snapshots.routes.js';
+import { conflictsRouter } from './modules/conflicts/conflicts.routes.js';
+import { expireOverdueAttempts } from './modules/attempts/attempts.routes.js';
+import { getJwtSecret } from './middleware/auth.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+dotenv.config();
+
+const app = express();
+app.set('trust proxy', 1);
+const httpServer = createServer(app);
+
+const clientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const configuredOrigins = new Set(
+  clientOrigin
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+if (process.env.PUBLIC_URL) {
+  configuredOrigins.add(process.env.PUBLIC_URL.trim());
+}
+
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (configuredOrigins.has(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    if (
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname.endsWith('.trycloudflare.com')
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+const corsOriginFn = (
+  origin: string | undefined,
+  cb: (err: Error | null, allow?: boolean) => void
+) => {
+  if (isAllowedOrigin(origin)) {
+    cb(null, true);
+  } else {
+    cb(new Error(`Origin ${origin} not allowed by CORS`));
+  }
+};
+
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+  })
+);
+app.use(
+  cors({
+    origin: corsOriginFn,
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: '2mb' }));
+
+// Health & server-authoritative clock endpoint
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, serverTime: new Date().toISOString() });
+});
+
+app.get('/api/time', (_req, res) => {
+  res.json({ serverTimeMs: Date.now(), serverTime: new Date().toISOString() });
+});
+
+// API Routes
+app.use('/api/auth', authRouter);
+app.use('/api', testsRouter);
+app.use('/api', attemptsRouter);
+app.use('/api', opsRouter);
+app.use('/api', snapshotsRouter);
+app.use('/api', conflictsRouter);
+
+// Serve built client static files in single-service production mode
+const clientDistDir = path.resolve(__dirname, '../../client/dist');
+if (fs.existsSync(clientDistDir)) {
+  app.use(express.static(clientDistDir));
+  app.get('/{*splat}', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
+      next();
+      return;
+    }
+    res.sendFile(path.join(clientDistDir, 'index.html'));
+  });
+}
+
+// Error handler
+app.use(
+  (
+    err: Error,
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction
+  ) => {
+    console.error('[SavePoint Server Error]', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+);
+
+// Fail fast in production if JWT_SECRET is not configured properly
+getJwtSecret();
+
+initSocketServer(httpServer, corsOriginFn);
+
+// Periodically expire abandoned attempts whose deadline + grace window has passed
+const expiryInterval = setInterval(() => {
+  void expireOverdueAttempts().catch((err) => {
+    console.error('[SavePoint Expiry Sweeper]', err);
+  });
+}, 30_000);
+expiryInterval.unref();
+
+const PORT = Number(process.env.PORT || 4000);
+httpServer.listen(PORT, () => {
+  console.log(`SavePoint server listening on http://localhost:${PORT}`);
+});
