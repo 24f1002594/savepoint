@@ -11,6 +11,7 @@ import { AppHeader } from '@/components/AppHeader';
 import { Badge, Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/controls';
+import { Input } from '@/components/ui/input';
 
 export function ConflictsPage() {
   const navigate = useNavigate();
@@ -18,6 +19,8 @@ export function ConflictsPage() {
   const [conflicts, setConflicts] = useState<ConflictRecordDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [customOpenId, setCustomOpenId] = useState<string | null>(null);
+  const [customDrafts, setCustomDrafts] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     const list = await refreshConflicts();
@@ -31,7 +34,8 @@ export function ConflictsPage() {
 
   const handleResolve = async (
     conflict: ConflictRecordDTO,
-    choice: 'CLIENT' | 'SERVER'
+    choice: 'CLIENT' | 'SERVER' | 'CUSTOM',
+    customValue?: unknown
   ) => {
     setResolvingId(conflict.id);
     try {
@@ -40,8 +44,17 @@ export function ConflictsPage() {
         newVersion: number;
       }>(`/api/conflicts/${conflict.id}/resolve`, {
         method: 'POST',
-        body: JSON.stringify({ choice }),
+        body: JSON.stringify({
+          choice,
+          ...(choice === 'CUSTOM' ? { customValue } : {}),
+        }),
       });
+      const resolvedValue =
+        choice === 'CUSTOM'
+          ? customValue
+          : choice === 'CLIENT'
+            ? conflict.clientValue
+            : conflict.serverValue;
       await idbPutEntityField({
         key: entityCompositeKey(
           conflict.entityType,
@@ -51,11 +64,11 @@ export function ConflictsPage() {
         entityType: conflict.entityType,
         entityId: conflict.entityId,
         fieldKey: conflict.fieldKey,
-        value:
-          choice === 'CLIENT' ? conflict.clientValue : conflict.serverValue,
+        value: resolvedValue,
         version: res.newVersion,
         updatedAt: Date.now(),
       });
+      setCustomOpenId(null);
       toast.success('Conflict resolved and synced');
       await load();
     } catch (err) {
@@ -185,6 +198,78 @@ export function ConflictsPage() {
                         onChoose={() => void handleResolve(c, 'SERVER')}
                       />
                     </div>
+
+                    {!c.fieldKey.startsWith('question.') &&
+                      !Array.isArray(c.clientValue) &&
+                      !Array.isArray(c.serverValue) && (
+                        <div className="pt-2 border-t border-border/70">
+                          {customOpenId === c.id ? (
+                            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                              <Input
+                                value={
+                                  customDrafts[c.id] ??
+                                  String(c.clientValue ?? c.serverValue ?? '')
+                                }
+                                onChange={(e) =>
+                                  setCustomDrafts((prev) => ({
+                                    ...prev,
+                                    [c.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Enter custom merged value…"
+                                data-testid={`custom-merge-input-${c.id}`}
+                              />
+                              <div className="flex items-center gap-2 shrink-0">
+                                <Button
+                                  size="sm"
+                                  disabled={!online || resolvingId === c.id}
+                                  onClick={() => {
+                                    const raw =
+                                      customDrafts[c.id] ??
+                                      String(c.clientValue ?? c.serverValue ?? '');
+                                    const numeric =
+                                      typeof c.clientValue === 'number' ||
+                                      typeof c.serverValue === 'number';
+                                    const val =
+                                      numeric && raw.trim() !== '' && !Number.isNaN(Number(raw))
+                                        ? Number(raw)
+                                        : raw;
+                                    void handleResolve(c, 'CUSTOM', val);
+                                  }}
+                                  data-testid={`custom-merge-save-${c.id}`}
+                                >
+                                  Save custom merge
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setCustomOpenId(null)}
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!online}
+                              onClick={() => {
+                                setCustomOpenId(c.id);
+                                setCustomDrafts((prev) => ({
+                                  ...prev,
+                                  [c.id]:
+                                    prev[c.id] ??
+                                    String(c.clientValue ?? c.serverValue ?? ''),
+                                }));
+                              }}
+                              className="text-[12px] font-medium text-accent hover:underline disabled:opacity-50 cursor-pointer"
+                              data-testid="open-custom-merge-btn"
+                            >
+                              Or edit &amp; merge manually…
+                            </button>
+                          )}
+                        </div>
+                      )}
                   </Card>
                 ))}
               </section>

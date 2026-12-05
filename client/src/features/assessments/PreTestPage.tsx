@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CheckCircle2, CloudOff, Clock } from 'lucide-react';
-import { apiFetch } from '@/engine/api';
+import { apiFetch, isEffectivelyOnline } from '@/engine/api';
 import {
   enqueueFieldChange,
   flushOutbox,
@@ -14,7 +14,12 @@ import {
   deleteLocalSnapshot,
   resolveLatestSnapshot,
 } from '@/engine/snapshots/snapshots';
-import { useEngineStore } from '@/engine/store/useEngineStore';
+import {
+  idbGetEntityFields,
+  idbGetMeta,
+  idbSetMeta,
+} from '@/engine/store/idb';
+import { useEngineStore, type AuthUser } from '@/engine/store/useEngineStore';
 import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -25,7 +30,7 @@ import type { CandidateTestItem } from './CandidateHomePage';
 export function PreTestPage() {
   const { testId } = useParams<{ testId: string }>();
   const navigate = useNavigate();
-  const { user, deviceId, setActiveSession } = useEngineStore();
+  const { user, online, deviceId, setActiveSession } = useEngineStore();
 
   const [test, setTest] = useState<CandidateTestItem | null>(null);
   const [name, setName] = useState(user?.name || '');
@@ -45,31 +50,24 @@ export function PreTestPage() {
 
     let active = true;
     async function load() {
-      try {
-        const [testsRes, meRes] = await Promise.all([
-          apiFetch<{ tests: CandidateTestItem[] }>('/api/tests'),
-          apiFetch<{
-            user: { id: string; name: string; college?: string; branch?: string };
-            detailFields: Array<{
-              fieldKey: string;
-              value: unknown;
-              version: number;
-            }>;
-          }>('/api/auth/me'),
-        ]);
-        if (!active) return;
-
-        const found = testsRes.tests.find((t) => t.id === testId) ?? null;
+      const hydrateFromOfflineCache = async (): Promise<boolean> => {
+        const cachedTests = await idbGetMeta<CandidateTestItem[]>('cachedTests');
+        const found = cachedTests?.find((t) => t.id === testId) ?? null;
+        if (!found || !active) return false;
         setTest(found);
 
-        const hydrated = await hydrateEntitiesFromServer(
-          'candidate_details',
-          meRes.user.id,
-          meRes.detailFields
-        );
-        setName(String(hydrated.name?.value ?? meRes.user.name ?? ''));
-        setCollege(String(hydrated.college?.value ?? meRes.user.college ?? ''));
-        setBranch(String(hydrated.branch?.value ?? meRes.user.branch ?? ''));
+        const cachedUser = user ?? (await idbGetMeta<AuthUser>('cachedUser'));
+        const uid = cachedUser?.id;
+        const map: Record<string, unknown> = {};
+        if (uid) {
+          const localFields = await idbGetEntityFields('candidate_details', uid);
+          for (const f of localFields) {
+            map[f.fieldKey] = f.value;
+          }
+        }
+        setName(String(map.name ?? cachedUser?.name ?? ''));
+        setCollege(String(map.college ?? cachedUser?.college ?? ''));
+        setBranch(String(map.branch ?? cachedUser?.branch ?? ''));
 
         if (testId) {
           const snap = await resolveLatestSnapshot('pre_test', testId);
@@ -85,8 +83,60 @@ export function PreTestPage() {
             });
           }
         }
+        return true;
+      };
+
+      try {
+        if (isEffectivelyOnline()) {
+          const [testsRes, meRes] = await Promise.all([
+            apiFetch<{ tests: CandidateTestItem[] }>('/api/tests'),
+            apiFetch<{
+              user: { id: string; name: string; college?: string; branch?: string };
+              detailFields: Array<{
+                fieldKey: string;
+                value: unknown;
+                version: number;
+              }>;
+            }>('/api/auth/me'),
+          ]);
+          if (!active) return;
+
+          await idbSetMeta('cachedTests', testsRes.tests);
+          const found = testsRes.tests.find((t) => t.id === testId) ?? null;
+          setTest(found);
+
+          const hydrated = await hydrateEntitiesFromServer(
+            'candidate_details',
+            meRes.user.id,
+            meRes.detailFields
+          );
+          setName(String(hydrated.name?.value ?? meRes.user.name ?? ''));
+          setCollege(String(hydrated.college?.value ?? meRes.user.college ?? ''));
+          setBranch(String(hydrated.branch?.value ?? meRes.user.branch ?? ''));
+
+          if (testId) {
+            const snap = await resolveLatestSnapshot('pre_test', testId);
+            if (active && snap) {
+              if (typeof snap.transient.unsavedDrafts?.consent === 'boolean') {
+                setConsent(snap.transient.unsavedDrafts.consent);
+              }
+              requestAnimationFrame(() => {
+                window.scrollTo(0, snap.uiState.scrollY || 0);
+                if (snap.uiState.focusedField) {
+                  document.getElementById(snap.uiState.focusedField)?.focus();
+                }
+              });
+            }
+          }
+        } else {
+          const ok = await hydrateFromOfflineCache();
+          if (!ok && active) {
+            setError('Assessment rules are not cached locally for offline viewing.');
+          }
+        }
       } catch (err) {
-        if (active) {
+        const ok = await hydrateFromOfflineCache();
+        if (!ok && active) {
           setError(
             err instanceof Error ? err.message : 'Unable to load assessment details'
           );
@@ -99,9 +149,13 @@ export function PreTestPage() {
     return () => {
       active = false;
     };
-  }, [testId, setActiveSession]);
+  }, [testId, user, setActiveSession]);
 
-  const persistPreTestSnapshot = (nextConsent = consent) => {
+  const persistPreTestSnapshot = (
+    nextConsent = consent,
+    syncRemote = true,
+    keepalive = false
+  ) => {
     if (!testId) return;
     const activeId = (document.activeElement as HTMLElement | null)?.id;
     void captureSnapshot({
@@ -118,8 +172,40 @@ export function PreTestPage() {
         unsavedCount: useEngineStore.getState().outboxItems.length,
         unsavedDrafts: { consent: nextConsent },
       },
+      syncRemote,
+      keepalive,
     });
   };
+
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingDebounces();
+        persistPreTestSnapshot(consent, isEffectivelyOnline(), true);
+      }
+    };
+    const onPageHide = () => {
+      void flushPendingDebounces();
+      persistPreTestSnapshot(consent, isEffectivelyOnline(), true);
+    };
+    let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+    const onScroll = () => {
+      if (scrollTimer) return;
+      scrollTimer = setTimeout(() => {
+        scrollTimer = null;
+        persistPreTestSnapshot(consent, false, false);
+      }, 350);
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('scroll', onScroll);
+      if (scrollTimer) clearTimeout(scrollTimer);
+    };
+  });
 
   const handleDetailChange = (fieldKey: 'name' | 'college' | 'branch', val: string) => {
     if (fieldKey === 'name') setName(val);
@@ -335,6 +421,19 @@ export function PreTestPage() {
               </span>
             </label>
 
+            {!online && (
+              <div
+                role="status"
+                data-testid="pretest-offline-banner"
+                className="rounded-control border border-state-offline-fg/25 bg-state-offline-bg px-3.5 py-2.5 text-[12px] sm:text-[13px] font-medium text-state-offline-fg flex items-center gap-2"
+              >
+                <CloudOff className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span>
+                  You are offline. Your detail changes are saved locally and queued; reconnect to begin the server-timed attempt.
+                </span>
+              </div>
+            )}
+
             {error && (
               <div
                 role="alert"
@@ -347,18 +446,20 @@ export function PreTestPage() {
             <Button
               size="lg"
               className="w-full"
-              disabled={!consent || !name.trim() || starting}
+              disabled={!online || !consent || !name.trim() || starting}
               onClick={() => void handleStart()}
               data-testid="start-assessment-btn"
             >
               <span>
-                {starting
-                  ? 'Starting assessment…'
-                  : test.attempt?.status === 'IN_PROGRESS'
-                    ? `Resume Attempt #${test.attempt.attemptNumber ?? 1}`
-                    : (test.attemptCount ?? 0) > 0
-                      ? `Start Attempt #${(test.attemptCount ?? 0) + 1}`
-                      : 'Start assessment'}
+                {!online
+                  ? 'Reconnect to start assessment'
+                  : starting
+                    ? 'Starting assessment…'
+                    : test.attempt?.status === 'IN_PROGRESS'
+                      ? `Resume Attempt #${test.attempt.attemptNumber ?? 1}`
+                      : (test.attemptCount ?? 0) > 0
+                        ? `Start Attempt #${(test.attemptCount ?? 0) + 1}`
+                        : 'Start assessment'}
               </span>
               <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
             </Button>

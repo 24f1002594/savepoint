@@ -62,13 +62,16 @@ export function SignInPage() {
   });
 
   const completeSignIn = async (data: { token: string; user: AuthUser }) => {
+    await idbSetMeta('cachedUser', data.user);
     setAuth(data.token, data.user);
     setLastSyncAt(Date.now());
-    await idbSetMeta('cachedUser', data.user);
-    const offset = await measureClockOffset();
-    if (offset !== null) setClockOffsetMs(offset);
     connectSocket();
-    navigate(data.user.role === 'RECRUITER' ? '/recruiter/tests' : '/home');
+    void measureClockOffset().then((offset) => {
+      if (offset !== null) setClockOffsetMs(offset);
+    });
+    navigate(data.user.role === 'RECRUITER' ? '/recruiter/tests' : '/home', {
+      replace: true,
+    });
   };
 
   const onSubmit = async (values: FormValues) => {

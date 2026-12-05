@@ -40,6 +40,16 @@ export function JudgeDemoPage() {
     frame.src = `/signin?sim=${slot}`;
   };
 
+  const resetBothSimulators = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    } catch {
+      // Non-fatal
+    }
+    reloadDeviceFrame('laptop');
+    reloadDeviceFrame('tablet');
+  };
+
   return (
     <div className="min-h-screen bg-bg flex flex-col">
       <header className="border-b border-border bg-surface px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -60,10 +70,19 @@ export function JudgeDemoPage() {
               <Badge tone="accent">Judge Mode</Badge>
             </div>
             <p className="text-[12px] text-text-2">
-              Two isolated browser contexts with separate IndexedDB stores, device IDs, epochs, and independent offline toggles.
+              Isolated IndexedDB, device IDs, epochs, and offline states sharing the signed-in user session (use the same role in both panes).
             </p>
           </div>
         </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void resetBothSimulators()}
+          data-testid="sim-reset-both-btn"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          <span>Sign out &amp; reset both panes</span>
+        </Button>
       </header>
 
       <div className="border-b border-border bg-surface-2 px-4 sm:px-6 py-2.5 text-[12px] text-text-2 flex flex-wrap items-center gap-x-6 gap-y-1">

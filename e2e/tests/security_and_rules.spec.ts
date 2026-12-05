@@ -368,6 +368,16 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     await page.goto('/conflicts');
     await expect(page.getByTestId('conflicts-offline-empty')).toBeVisible();
     await ctx.setOffline(false);
+
+    // PreTestPage must restore from IDB cleanly when reloaded offline
+    await page.goto('/pretest/test-product-engineering');
+    await expect(page.getByText('Product Engineering & Resilient UX Craft')).toBeVisible();
+    await ctx.setOffline(true);
+    await page.reload();
+    await expect(page.getByText('Product Engineering & Resilient UX Craft')).toBeVisible();
+    await expect(page.getByTestId('pretest-offline-banner')).toBeVisible();
+    await expect(page.getByTestId('start-assessment-btn')).toBeDisabled();
+    await ctx.setOffline(false);
     await ctx.close();
 
     // 4. Granular question.<uid> conflict renders human-readable summary & /demo simulator loads both virtual devices
@@ -447,6 +457,54 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     await simPage.getByRole('button', { name: 'Use this' }).first().click();
     await expect(simPage.getByText(/Needs your decision/i)).toBeHidden();
 
+    // Scalar conflict supports custom manual merge (choice: CUSTOM)
+    await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${recQToken}` },
+      data: {
+        ops: [
+          {
+            opId: `tdiff-a-${Date.now()}`,
+            entityType: 'test_draft',
+            entityId: qEntityId,
+            fieldKey: 'title',
+            value: 'Title Device A',
+            baseVersion: 0,
+            deviceId: 'sec-rec-q1',
+            epoch: 1,
+            offlineMs: 0,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+    await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${recQToken}` },
+      data: {
+        ops: [
+          {
+            opId: `tdiff-b-${Date.now()}`,
+            entityType: 'test_draft',
+            entityId: qEntityId,
+            fieldKey: 'title',
+            value: 'Title Device B',
+            baseVersion: 0,
+            deviceId: 'sec-rec-q2',
+            epoch: 1,
+            offlineMs: 0,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+
+    await simPage.reload();
+    await expect(simPage.getByTestId('open-custom-merge-btn')).toBeVisible();
+    await simPage.getByTestId('open-custom-merge-btn').click();
+    await simPage.locator('[data-testid^="custom-merge-input-"]').fill('Merged Custom Draft Title');
+    await simPage.locator('[data-testid^="custom-merge-save-"]').click();
+    await expect(simPage.getByText(/Needs your decision/i)).toBeHidden();
+    await expect(simPage.getByText('Merged Custom Draft Title')).toBeVisible();
+
     await simCtx.close();
 
     // Check Two-Device Judge Simulator (/demo) in a fresh unauthenticated browser context
@@ -454,6 +512,7 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     const demoPage = await demoCtx.newPage();
     await demoPage.goto('/demo');
     await expect(demoPage.getByText('Two-Device Live StateSync Simulator')).toBeVisible();
+    await expect(demoPage.getByTestId('sim-reset-both-btn')).toBeVisible();
     await expect(demoPage.getByTestId('sim-laptop-offline-btn')).toBeVisible();
     await expect(demoPage.getByTestId('sim-tablet-offline-btn')).toBeVisible();
     await expect(
