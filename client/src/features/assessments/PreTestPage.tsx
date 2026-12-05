@@ -204,6 +204,15 @@ export function PreTestPage() {
                   {test.instructions}
                 </div>
               )}
+              {(test.attemptCount ?? 0) > 0 && test.attempt?.status !== 'IN_PROGRESS' && (
+                <div className="mt-2.5 sm:mt-3 rounded-control border border-accent/30 bg-accent-soft px-3.5 py-2.5 text-[12px] sm:text-[13px] text-accent">
+                  Completed {test.attemptCount}{' '}
+                  {test.attemptCount === 1 ? 'attempt' : 'attempts'} previously (latest score:{' '}
+                  {test.attempt?.score ?? 0} / {test.attempt?.maxScore ?? test.totalMarks ?? 0}).
+                  Starting now begins <strong>Attempt #{(test.attemptCount ?? 0) + 1}</strong> with
+                  a fresh timer while keeping earlier results.
+                </div>
+              )}
             </div>
 
             <div className="space-y-3 sm:space-y-4 border-t border-border pt-4 sm:pt-6">
@@ -342,7 +351,15 @@ export function PreTestPage() {
               onClick={() => void handleStart()}
               data-testid="start-assessment-btn"
             >
-              <span>{starting ? 'Starting assessment…' : 'Start assessment'}</span>
+              <span>
+                {starting
+                  ? 'Starting assessment…'
+                  : test.attempt?.status === 'IN_PROGRESS'
+                    ? `Resume Attempt #${test.attempt.attemptNumber ?? 1}`
+                    : (test.attemptCount ?? 0) > 0
+                      ? `Start Attempt #${(test.attemptCount ?? 0) + 1}`
+                      : 'Start assessment'}
+              </span>
               <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
             </Button>
           </Card>

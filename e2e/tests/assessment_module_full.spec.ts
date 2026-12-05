@@ -206,6 +206,31 @@ test.describe('Part 7: Assessment Module, Diagrams, Multi-Type Scoring & Validat
     await expect(page.getByTestId('result-score')).toContainText('7 / 30');
     await expect(page.getByText('Question review & explanations')).toBeVisible();
 
+    // 5. Retake the same assessment multiple times (Attempt #2) and verify independent answers & preservation
+    await page.getByTestId('retake-assessment-btn').click();
+    await expect(page).toHaveURL(/\/pretest\/test-frontend-systems/);
+    await expect(page.getByTestId('start-assessment-btn')).toContainText('Attempt #2');
+    await page.locator('#consent-check').click();
+    await page.getByTestId('start-assessment-btn').click();
+    await expect(page).toHaveURL(/\/attempt\//);
+    await expect(page.getByText('Attempt #2')).toBeVisible();
+
+    // Only answer Q1 in Attempt #2 -> score = 2 / 30 (Attempt #1 remains 7 / 30)
+    await page.getByRole('radio').first().click();
+    await page.waitForTimeout(350);
+    await page.getByRole('button', { name: /Review & submit/i }).first().click();
+    await page.getByTestId('open-submit-dialog-btn').click();
+    await page.getByTestId('confirm-submit-btn').click();
+    await expect(page).toHaveURL(/\/result\//);
+    await expect(page.getByTestId('result-score')).toContainText('2 / 30');
+    await expect(page.getByText('Attempt #2')).toBeVisible();
+
+    // Also verify "Attempt again" appears on Candidate Home
+    await page.getByRole('button', { name: 'Back to assessments' }).first().click();
+    await expect(page).toHaveURL(/\/home/);
+    await expect(page.getByTestId('retake-test-test-frontend-systems')).toBeVisible();
+    await expect(page.getByText(/2 attempts/i).first()).toBeVisible();
+
     await ctx.close();
   });
 

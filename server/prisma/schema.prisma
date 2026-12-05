@@ -170,6 +170,7 @@ model Attempt {
   id                     String        @id @default(cuid())
   candidateId            String
   testId                 String
+  attemptNumber          Int           @default(1)
   status                 AttemptStatus @default(IN_PROGRESS)
   startedAt              DateTime      @default(now())
   deadlineAt             DateTime
@@ -189,8 +190,7 @@ model Attempt {
   test      Test           @relation(fields: [testId], references: [id], onDelete: Cascade)
   events    AttemptEvent[]
 
-  @@unique([candidateId, testId])
-  @@index([candidateId, testId])
+  @@index([candidateId, testId, createdAt])
 }
 
 model EntityField {

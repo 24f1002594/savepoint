@@ -79,6 +79,7 @@ interface AttemptQuestion {
 
 interface AttemptPayload {
   id: string;
+  attemptNumber?: number;
   testId: string;
   status: string;
   startedAt: string;
@@ -1213,10 +1214,15 @@ export function AttemptPage() {
       {/* Exam Mode Header */}
       <header className="sticky top-0 z-30 border-b border-border bg-surface">
         <div className="mx-auto flex h-14 sm:h-16 max-w-[1200px] items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 flex items-center gap-2">
             <h1 className="truncate text-[13px] sm:text-[15px] font-semibold text-text">
               {attempt.test.title}
             </h1>
+            {(attempt.attemptNumber ?? 1) > 1 && (
+              <Badge tone="neutral" className="shrink-0">
+                Attempt #{attempt.attemptNumber}
+              </Badge>
+            )}
           </div>
 
           <div className="shrink-0">

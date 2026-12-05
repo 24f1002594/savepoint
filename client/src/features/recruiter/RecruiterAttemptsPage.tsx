@@ -11,6 +11,7 @@ import { RecruiterShell } from './RecruiterShell';
 
 interface RecruiterAttemptRow {
   id: string;
+  attemptNumber?: number;
   status: string;
   startedAt: string;
   submittedAt: string | null;
@@ -148,7 +149,14 @@ export function RecruiterAttemptsPage() {
                         <div className="font-medium text-text">{a.candidate.name}</div>
                         <div className="text-[12px] text-text-3">{a.candidate.email}</div>
                       </td>
-                      <td className="py-3.5 px-4 text-text-2">{a.test.title}</td>
+                      <td className="py-3.5 px-4 text-text-2">
+                        <div>{a.test.title}</div>
+                        {a.attemptNumber && (
+                          <div className="text-[12px] text-text-3">
+                            Attempt #{a.attemptNumber}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3.5 px-4">
                         <Badge
                           tone={

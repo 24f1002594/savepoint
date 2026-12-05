@@ -51,8 +51,10 @@ testsRouter.get('/tests', requireAuth, async (req: AuthedRequest, res) => {
       _count: { select: { questions: true } },
       attempts: {
         where: { candidateId: userId },
+        orderBy: { createdAt: 'desc' },
         select: {
           id: true,
+          attemptNumber: true,
           status: true,
           startedAt: true,
           deadlineAt: true,
@@ -85,6 +87,8 @@ testsRouter.get('/tests', requireAuth, async (req: AuthedRequest, res) => {
     graceSec: t.graceSec,
     questionCount: t._count.questions,
     attempt: t.attempts[0] ?? null,
+    attemptCount: t.attempts.length,
+    attemptHistory: t.attempts,
   }));
 
   res.json({ tests: payload });

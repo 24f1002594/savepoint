@@ -127,6 +127,8 @@ snapshotsRouter.get('/snapshots/latest', requireAuth, async (req: AuthedRequest,
         windowEnd: true,
         attempts: {
           where: { candidateId: userId },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
           select: { status: true },
         },
       },
@@ -136,7 +138,7 @@ snapshotsRouter.get('/snapshots/latest', requireAuth, async (req: AuthedRequest,
       !test ||
       test.status !== 'PUBLISHED' ||
       test.windowEnd.getTime() < Date.now() ||
-      (existingStatus && existingStatus !== 'IN_PROGRESS')
+      existingStatus === 'IN_PROGRESS'
     ) {
       await prisma.sessionSnapshot.deleteMany({
         where: { userId, workflow: 'pre_test', entityId: latest.entityId },

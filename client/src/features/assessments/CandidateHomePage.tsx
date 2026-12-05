@@ -43,6 +43,7 @@ export interface CandidateTestItem {
   questionCount: number;
   attempt: {
     id: string;
+    attemptNumber?: number;
     status: string;
     startedAt: string;
     deadlineAt: string;
@@ -52,6 +53,14 @@ export interface CandidateTestItem {
     score?: number | null;
     maxScore?: number | null;
   } | null;
+  attemptCount?: number;
+  attemptHistory?: Array<{
+    id: string;
+    attemptNumber?: number;
+    status: string;
+    score?: number | null;
+    maxScore?: number | null;
+  }>;
 }
 
 type FilterKey = 'all' | 'available' | 'in_progress' | 'completed';
@@ -383,22 +392,48 @@ export function CandidateHomePage() {
                             <Clock className="h-3.5 w-3.5 text-text-3" strokeWidth={1.75} />
                             {Math.round(test.durationSec / 60)} min
                           </span>
-                          <span>{test.questionCount} questions</span>
+                          <span>
+                            {test.questionCount} questions
+                            {(test.attemptCount ?? 0) > 1
+                              ? ` · ${test.attemptCount} attempts`
+                              : ''}
+                          </span>
                         </div>
 
-                        <Button
-                          variant={
-                            status === 'IN_PROGRESS' ? 'primary' : 'secondary'
-                          }
-                          className="w-full"
-                          disabled={
-                            !test.attempt &&
-                            (test.status !== 'PUBLISHED' || isWindowClosed)
-                          }
-                          onClick={() => handleCardAction(test)}
-                        >
-                          {actionLabel}
-                        </Button>
+                        {test.attempt &&
+                        status !== 'IN_PROGRESS' &&
+                        test.status === 'PUBLISHED' &&
+                        !isWindowClosed ? (
+                          <div className="grid grid-cols-2 gap-2">
+                            <Button
+                              variant="secondary"
+                              onClick={() => handleCardAction(test)}
+                            >
+                              {actionLabel}
+                            </Button>
+                            <Button
+                              variant="primary"
+                              onClick={() => navigate(`/pretest/${test.id}`)}
+                              data-testid={`retake-test-${test.id}`}
+                            >
+                              Attempt again
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            variant={
+                              status === 'IN_PROGRESS' ? 'primary' : 'secondary'
+                            }
+                            className="w-full"
+                            disabled={
+                              !test.attempt &&
+                              (test.status !== 'PUBLISHED' || isWindowClosed)
+                            }
+                            onClick={() => handleCardAction(test)}
+                          >
+                            {actionLabel}
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </Card>

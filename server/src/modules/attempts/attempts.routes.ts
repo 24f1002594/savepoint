@@ -249,12 +249,14 @@ attemptsRouter.post('/tests/:testId/start', requireAuth, async (req: AuthedReque
     return;
   }
 
-  const existing = await prisma.attempt.findUnique({
-    where: { candidateId_testId: { candidateId: userId, testId } },
+  const existingAttempts = await prisma.attempt.findMany({
+    where: { candidateId: userId, testId },
+    orderBy: { createdAt: 'desc' },
   });
 
-  if (existing) {
-    res.json({ attempt: existing });
+  const activeAttempt = existingAttempts.find((a) => a.status === 'IN_PROGRESS');
+  if (activeAttempt) {
+    res.json({ attempt: activeAttempt });
     return;
   }
 
@@ -278,10 +280,12 @@ attemptsRouter.post('/tests/:testId/start', requireAuth, async (req: AuthedReque
     test.windowEnd.getTime()
   );
 
+  const attemptNumber = existingAttempts.length + 1;
   const attempt = await prisma.attempt.create({
     data: {
       candidateId: userId,
       testId,
+      attemptNumber,
       status: 'IN_PROGRESS',
       startedAt: now,
       deadlineAt: new Date(deadlineMs),
@@ -298,6 +302,7 @@ attemptsRouter.post('/tests/:testId/start', requireAuth, async (req: AuthedReque
       deviceId,
       epoch: 1,
       metadata: {
+        attemptNumber,
         deadlineAt: attempt.deadlineAt.toISOString(),
         durationSec: test.durationSec + test.extendedSec,
       },
@@ -819,6 +824,7 @@ attemptsRouter.get(
 
     const payload = attempts.map((a) => ({
       id: a.id,
+      attemptNumber: a.attemptNumber,
       status: a.status,
       startedAt: a.startedAt,
       deadlineAt: a.deadlineAt,

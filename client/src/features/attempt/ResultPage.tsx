@@ -15,12 +15,16 @@ interface QuestionEval {
 interface ResultAttemptData {
   attempt: {
     id: string;
+    attemptNumber?: number;
     status: string;
     score: number | null;
     maxScore: number | null;
     submittedAt: string | null;
     hasFlaggedActivity: boolean;
     test: {
+      id: string;
+      status: string;
+      windowEnd: string;
       title: string;
       roleTag: string;
       totalMarks?: number;
@@ -123,7 +127,7 @@ export function ResultPage() {
         ) : (
           <Card className="p-5 sm:p-10 rounded-dialog shadow-md space-y-5 sm:space-y-8">
             <div className="space-y-1.5 sm:space-y-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Badge
                   tone={
                     data.attempt.status === 'EXPIRED' ? 'offline' : 'saved'
@@ -136,6 +140,9 @@ export function ResultPage() {
                       ? 'Expired at deadline'
                       : 'Submitted'}
                 </Badge>
+                {data.attempt.attemptNumber && (
+                  <Badge tone="neutral">Attempt #{data.attempt.attemptNumber}</Badge>
+                )}
               </div>
               <h1 className="type-h2 text-text">{data.attempt.test.title}</h1>
               <p className="text-[13px] sm:text-[14px] text-text-2">
@@ -259,9 +266,20 @@ export function ResultPage() {
               )}
             </div>
 
-            <Button variant="secondary" onClick={() => navigate('/home')}>
-              Back to assessments
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button variant="secondary" onClick={() => navigate('/home')}>
+                Back to assessments
+              </Button>
+              {data.attempt.test.status === 'PUBLISHED' &&
+                new Date(data.attempt.test.windowEnd).getTime() > Date.now() && (
+                  <Button
+                    onClick={() => navigate(`/pretest/${data.attempt.test.id}`)}
+                    data-testid="retake-assessment-btn"
+                  >
+                    Attempt again
+                  </Button>
+                )}
+            </div>
           </Card>
         )}
       </main>
