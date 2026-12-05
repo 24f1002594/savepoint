@@ -454,8 +454,16 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     await expect(simPage.getByText('Question version from Laptop A')).toBeVisible();
     await expect(simPage.getByText('Question version from Tablet B')).toBeVisible();
     await expect(simPage.getByText('Expected integer: 99')).toBeVisible();
-    await simPage.getByRole('button', { name: 'Use this' }).first().click();
+    // Test field-level sub-merge combining Laptop A prompt with Tablet B marks & expected value
+    await simPage.getByTestId('open-question-submerge-btn').click();
+    await expect(simPage.getByTestId('question-submerge-editor')).toBeVisible();
+    await simPage.getByTestId('submerge-prompt-server').click();
+    await simPage.getByTestId('submerge-marks-client').click();
+    await simPage.getByTestId('save-question-submerge-btn').click();
     await expect(simPage.getByText(/Needs your decision/i)).toBeHidden();
+    await expect(
+      simPage.getByText(/\[INTEGER · HARD · 4 marks\]\s*Question version from Laptop A/i)
+    ).toBeVisible();
 
     // Scalar conflict supports custom manual merge (choice: CUSTOM)
     await request.post('/api/ops/batch', {

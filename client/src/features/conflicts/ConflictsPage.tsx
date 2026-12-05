@@ -21,6 +21,10 @@ export function ConflictsPage() {
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [customOpenId, setCustomOpenId] = useState<string | null>(null);
   const [customDrafts, setCustomDrafts] = useState<Record<string, string>>({});
+  const [subMergeOpenId, setSubMergeOpenId] = useState<string | null>(null);
+  const [subMergePicks, setSubMergePicks] = useState<
+    Record<string, QuestionSubMergePicks>
+  >({});
 
   const load = useCallback(async () => {
     const list = await refreshConflicts();
@@ -69,6 +73,7 @@ export function ConflictsPage() {
         updatedAt: Date.now(),
       });
       setCustomOpenId(null);
+      setSubMergeOpenId(null);
       toast.success('Conflict resolved and synced');
       await load();
     } catch (err) {
@@ -270,6 +275,57 @@ export function ConflictsPage() {
                           )}
                         </div>
                       )}
+
+                    {c.fieldKey.startsWith('question.') &&
+                      isQuestionObj(c.clientValue) &&
+                      isQuestionObj(c.serverValue) && (
+                        <div className="pt-2 border-t border-border/70">
+                          {subMergeOpenId === c.id ? (
+                            <QuestionSubMergeEditor
+                              clientQ={c.clientValue}
+                              serverQ={c.serverValue}
+                              picks={subMergePicks[c.id] ?? DEFAULT_QUESTION_PICKS}
+                              disabled={!online || resolvingId === c.id}
+                              onPick={(attr, source) =>
+                                setSubMergePicks((prev) => ({
+                                  ...prev,
+                                  [c.id]: {
+                                    ...(prev[c.id] ?? DEFAULT_QUESTION_PICKS),
+                                    [attr]: source,
+                                  },
+                                }))
+                              }
+                              onSave={() => {
+                                const picks =
+                                  subMergePicks[c.id] ?? DEFAULT_QUESTION_PICKS;
+                                const merged = buildMergedQuestion(
+                                  c.clientValue as Record<string, unknown>,
+                                  c.serverValue as Record<string, unknown>,
+                                  picks
+                                );
+                                void handleResolve(c, 'CUSTOM', merged);
+                              }}
+                              onCancel={() => setSubMergeOpenId(null)}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!online}
+                              onClick={() => {
+                                setSubMergeOpenId(c.id);
+                                setSubMergePicks((prev) => ({
+                                  ...prev,
+                                  [c.id]: prev[c.id] ?? DEFAULT_QUESTION_PICKS,
+                                }));
+                              }}
+                              className="text-[12px] font-medium text-accent hover:underline disabled:opacity-50 cursor-pointer"
+                              data-testid="open-question-submerge-btn"
+                            >
+                              Combine fields from both devices…
+                            </button>
+                          )}
+                        </div>
+                      )}
                   </Card>
                 ))}
               </section>
@@ -368,6 +424,195 @@ function MergeColumn({
           {actionLabel}
         </Button>
       )}
+    </div>
+  );
+}
+
+function isQuestionObj(v: unknown): v is Record<string, unknown> {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+}
+
+type QuestionSubAttr = 'prompt' | 'answer' | 'marks' | 'difficulty' | 'explanation';
+type QuestionSubMergePicks = Record<QuestionSubAttr, 'CLIENT' | 'SERVER'>;
+
+const DEFAULT_QUESTION_PICKS: QuestionSubMergePicks = {
+  prompt: 'CLIENT',
+  answer: 'CLIENT',
+  marks: 'CLIENT',
+  difficulty: 'CLIENT',
+  explanation: 'CLIENT',
+};
+
+function buildMergedQuestion(
+  clientQ: Record<string, unknown>,
+  serverQ: Record<string, unknown>,
+  picks: QuestionSubMergePicks
+): Record<string, unknown> {
+  const pick = (attr: QuestionSubAttr) =>
+    picks[attr] === 'SERVER' ? serverQ : clientQ;
+  const ansSrc = pick('answer');
+  return {
+    ...clientQ,
+    prompt: pick('prompt').prompt,
+    marks: pick('marks').marks,
+    difficulty: pick('difficulty').difficulty,
+    explanation: pick('explanation').explanation,
+    type: ansSrc.type,
+    options: ansSrc.options,
+    correctOption: ansSrc.correctOption,
+    correctOptions: ansSrc.correctOptions,
+    correctInteger: ansSrc.correctInteger,
+    minWords: ansSrc.minWords,
+    maxWords: ansSrc.maxWords,
+  };
+}
+
+function summarizeAnswerConfig(q: Record<string, unknown>): string {
+  const type = String(q.type || 'SINGLE_CHOICE').replace('_', ' ');
+  if (q.type === 'INTEGER') {
+    return `${type} (Expected: ${q.correctInteger ?? '—'})`;
+  }
+  if (q.type === 'SHORT_TEXT') {
+    return `${type} (${q.minWords ?? 0}–${q.maxWords ?? '∞'} words)`;
+  }
+  const opts = Array.isArray(q.options) ? q.options.map(String).join(' | ') : '';
+  const correct = Array.isArray(q.correctOptions)
+    ? q.correctOptions.map(String).join(', ')
+    : q.correctOption ?? '';
+  return `${type}${opts ? ` · Options: ${opts}` : ''}${correct ? ` · Correct: ${correct}` : ''}`;
+}
+
+function QuestionSubMergeEditor({
+  clientQ,
+  serverQ,
+  picks,
+  disabled,
+  onPick,
+  onSave,
+  onCancel,
+}: {
+  clientQ: Record<string, unknown>;
+  serverQ: Record<string, unknown>;
+  picks: QuestionSubMergePicks;
+  disabled: boolean;
+  onPick: (attr: QuestionSubAttr, source: 'CLIENT' | 'SERVER') => void;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
+  const rows: Array<{
+    attr: QuestionSubAttr;
+    label: string;
+    clientText: string;
+    serverText: string;
+  }> = [
+    {
+      attr: 'prompt',
+      label: 'Prompt',
+      clientText: String(clientQ.prompt || '(empty)'),
+      serverText: String(serverQ.prompt || '(empty)'),
+    },
+    {
+      attr: 'answer',
+      label: 'Type & answer key',
+      clientText: summarizeAnswerConfig(clientQ),
+      serverText: summarizeAnswerConfig(serverQ),
+    },
+    {
+      attr: 'marks',
+      label: 'Marks',
+      clientText: `${clientQ.marks ?? 1} marks`,
+      serverText: `${serverQ.marks ?? 1} marks`,
+    },
+    {
+      attr: 'difficulty',
+      label: 'Difficulty',
+      clientText: String(clientQ.difficulty || 'MEDIUM'),
+      serverText: String(serverQ.difficulty || 'MEDIUM'),
+    },
+    {
+      attr: 'explanation',
+      label: 'Explanation',
+      clientText: String(clientQ.explanation || '—'),
+      serverText: String(serverQ.explanation || '—'),
+    },
+  ];
+
+  const preview = buildMergedQuestion(clientQ, serverQ, picks);
+
+  return (
+    <div
+      className="space-y-3 rounded-control border border-border bg-surface-2 p-3.5"
+      data-testid="question-submerge-editor"
+    >
+      <p className="text-[12px] font-semibold text-text">
+        Combine attributes from each device
+      </p>
+      <div className="space-y-2">
+        {rows.map((r) => {
+          const picked = picks[r.attr];
+          const differs = r.clientText !== r.serverText;
+          return (
+            <div
+              key={r.attr}
+              className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center text-[12px] border-b border-border/50 pb-2 last:border-none last:pb-0"
+            >
+              <span className="md:col-span-2 font-medium text-text-2">
+                {r.label}
+                {differs && (
+                  <span className="ml-1 text-[10px] text-state-attention-fg">•</span>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => onPick(r.attr, 'CLIENT')}
+                data-testid={`submerge-${r.attr}-client`}
+                className={`md:col-span-5 text-left rounded border px-2.5 py-1.5 cursor-pointer transition-colors ${
+                  picked === 'CLIENT'
+                    ? 'border-accent bg-accent-soft text-text font-medium'
+                    : 'border-border bg-surface text-text-2 hover:border-border-strong'
+                }`}
+              >
+                <span className="block text-[10px] text-text-3">This device</span>
+                <span className="line-clamp-2 break-words">{r.clientText}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onPick(r.attr, 'SERVER')}
+                data-testid={`submerge-${r.attr}-server`}
+                className={`md:col-span-5 text-left rounded border px-2.5 py-1.5 cursor-pointer transition-colors ${
+                  picked === 'SERVER'
+                    ? 'border-accent bg-accent-soft text-text font-medium'
+                    : 'border-border bg-surface text-text-2 hover:border-border-strong'
+                }`}
+              >
+                <span className="block text-[10px] text-text-3">Other device</span>
+                <span className="line-clamp-2 break-words">{r.serverText}</span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="rounded border border-border bg-surface p-2.5 text-[12px] text-text-2 whitespace-pre-line">
+        <span className="block text-[11px] font-medium text-text-3 mb-1">
+          Combined question preview
+        </span>
+        {formatQuestionSummary(preview)}
+      </div>
+
+      <div className="flex items-center justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          size="sm"
+          disabled={disabled}
+          onClick={onSave}
+          data-testid="save-question-submerge-btn"
+        >
+          Save combined question
+        </Button>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CheckCircle2, CloudOff, Clock } from 'lucide-react';
 import { apiFetch, isEffectivelyOnline } from '@/engine/api';
@@ -40,6 +40,11 @@ export function PreTestPage() {
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const consentRef = useRef(consent);
+  consentRef.current = consent;
+  const testTitleRef = useRef('Pre-test confirmation');
+  testTitleRef.current = test?.title ?? 'Pre-test confirmation';
 
   useEffect(() => {
     setActiveSession({
@@ -151,49 +156,53 @@ export function PreTestPage() {
     };
   }, [testId, user, setActiveSession]);
 
-  const persistPreTestSnapshot = (
-    nextConsent = consent,
-    syncRemote = true,
-    keepalive = false
-  ) => {
-    if (!testId) return;
-    const activeId = (document.activeElement as HTMLElement | null)?.id;
-    void captureSnapshot({
-      workflow: 'pre_test',
-      entityId: testId,
-      step: 0,
-      uiState: {
-        route: `/pretest/${testId}`,
-        scrollY: window.scrollY,
-        focusedField: activeId || undefined,
-      },
-      transient: {
-        testTitle: test?.title ?? 'Pre-test confirmation',
-        unsavedCount: useEngineStore.getState().outboxItems.length,
-        unsavedDrafts: { consent: nextConsent },
-      },
-      syncRemote,
-      keepalive,
-    });
-  };
+  const persistPreTestSnapshot = useCallback(
+    (
+      nextConsent?: boolean,
+      syncRemote = true,
+      keepalive = false
+    ) => {
+      if (!testId) return;
+      const activeId = (document.activeElement as HTMLElement | null)?.id;
+      const resolvedConsent = nextConsent ?? consentRef.current;
+      void captureSnapshot({
+        workflow: 'pre_test',
+        entityId: testId,
+        step: 0,
+        uiState: {
+          route: `/pretest/${testId}`,
+          scrollY: window.scrollY,
+          focusedField: activeId || undefined,
+        },
+        transient: {
+          testTitle: testTitleRef.current,
+          unsavedCount: useEngineStore.getState().outboxItems.length,
+          unsavedDrafts: { consent: resolvedConsent },
+        },
+        syncRemote,
+        keepalive,
+      });
+    },
+    [testId]
+  );
 
   useEffect(() => {
     const onHidden = () => {
       if (document.visibilityState === 'hidden') {
         void flushPendingDebounces();
-        persistPreTestSnapshot(consent, isEffectivelyOnline(), true);
+        persistPreTestSnapshot(undefined, isEffectivelyOnline(), true);
       }
     };
     const onPageHide = () => {
       void flushPendingDebounces();
-      persistPreTestSnapshot(consent, isEffectivelyOnline(), true);
+      persistPreTestSnapshot(undefined, isEffectivelyOnline(), true);
     };
     let scrollTimer: ReturnType<typeof setTimeout> | null = null;
     const onScroll = () => {
       if (scrollTimer) return;
       scrollTimer = setTimeout(() => {
         scrollTimer = null;
-        persistPreTestSnapshot(consent, false, false);
+        persistPreTestSnapshot(undefined, false, false);
       }, 350);
     };
     document.addEventListener('visibilitychange', onHidden);
@@ -205,7 +214,7 @@ export function PreTestPage() {
       window.removeEventListener('scroll', onScroll);
       if (scrollTimer) clearTimeout(scrollTimer);
     };
-  });
+  }, [testId, persistPreTestSnapshot]);
 
   const handleDetailChange = (fieldKey: 'name' | 'college' | 'branch', val: string) => {
     if (fieldKey === 'name') setName(val);
