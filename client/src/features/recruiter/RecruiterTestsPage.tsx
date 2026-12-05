@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ClockPlus, Plus, RefreshCw, StopCircle } from 'lucide-react';
+import { ClockPlus, Eye, Pencil, Plus, RefreshCw, StopCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '@/engine/api';
 import {
@@ -10,6 +10,7 @@ import {
 } from '@/engine/snapshots/snapshots';
 import { useEngineStore } from '@/engine/store/useEngineStore';
 import { subscribeSocketEvents } from '@/engine/sync/socketClient';
+import { DiagramImage } from '@/components/DiagramImage';
 import { ResumeCard } from '@/components/ResumeCard';
 import { Badge, Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -22,17 +23,41 @@ import {
 } from '@/components/ui/overlays';
 import { RecruiterShell } from './RecruiterShell';
 
+interface RecruiterTestQuestion {
+  id: string;
+  order: number;
+  type: string;
+  difficulty?: string;
+  prompt: string;
+  options?: string[] | null;
+  allowMultiple?: boolean;
+  correctOption?: string | null;
+  correctOptions?: string[] | null;
+  correctInteger?: number | null;
+  minWords?: number | null;
+  maxWords?: number | null;
+  imageId?: string | null;
+  imageAlt?: string | null;
+  marks: number;
+}
+
 interface RecruiterTest {
   id: string;
   title: string;
   roleTag: string;
+  description: string;
+  instructions?: string | null;
   durationSec: number;
+  totalMarks: number;
+  passingScore: number;
+  passingPercent: number;
   windowEnd: string;
   status: 'DRAFT' | 'PUBLISHED' | 'ENDED';
   questionCount: number;
   attemptCount: number;
   activeAttemptCount: number;
   flaggedAttemptCount: number;
+  questions?: RecruiterTestQuestion[];
 }
 
 export function RecruiterTestsPage() {
@@ -43,6 +68,7 @@ export function RecruiterTestsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmEndId, setConfirmEndId] = useState<string | null>(null);
+  const [previewTest, setPreviewTest] = useState<RecruiterTest | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadTests = useCallback(async () => {
@@ -142,11 +168,11 @@ export function RecruiterTestsPage() {
 
   return (
     <RecruiterShell>
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="space-y-4 sm:space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div>
             <h1 className="type-h2 text-text">Assessments</h1>
-            <p className="text-[14px] text-text-2">
+            <p className="text-[13px] sm:text-[14px] text-text-2">
               Build tests, extend deadlines live, or close windows cleanly.
             </p>
           </div>
@@ -191,7 +217,7 @@ export function RecruiterTestsPage() {
                   <tr>
                     <th className="py-3 px-4">Assessment</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Duration</th>
+                    <th className="py-3 px-4">Duration / Marks</th>
                     <th className="py-3 px-4">Attempts</th>
                     <th className="py-3 px-4">Flags</th>
                     <th className="py-3 px-4 text-right">Actions</th>
@@ -220,7 +246,10 @@ export function RecruiterTestsPage() {
                         </Badge>
                       </td>
                       <td className="py-3.5 px-4 tabular-nums text-text-2">
-                        {Math.round(t.durationSec / 60)} min
+                        <div>{Math.round(t.durationSec / 60)} min</div>
+                        <div className="text-[12px] text-text-3">
+                          {t.totalMarks || 0} marks · Pass {t.passingPercent ?? 60}%
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 tabular-nums text-text-2">
                         {t.attemptCount} total ({t.activeAttemptCount} live)
@@ -235,7 +264,27 @@ export function RecruiterTestsPage() {
                         )}
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setPreviewTest(t)}
+                            data-testid={`preview-test-${t.id}`}
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            <span>Preview</span>
+                          </Button>
+                          {t.attemptCount === 0 && t.status !== 'ENDED' && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => navigate(`/recruiter/builder/test_${t.id}`)}
+                              data-testid={`edit-test-${t.id}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              <span>Edit</span>
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="ghost"
@@ -286,6 +335,53 @@ export function RecruiterTestsPage() {
           </Card>
         )}
       </div>
+
+      <Dialog
+        open={Boolean(previewTest)}
+        onOpenChange={(open) => !open && setPreviewTest(null)}
+      >
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+          <DialogTitle>{previewTest?.title}</DialogTitle>
+          <DialogDescription>
+            {previewTest?.roleTag} · {Math.round((previewTest?.durationSec ?? 0) / 60)} min ·{' '}
+            {previewTest?.questionCount ?? 0} questions · {previewTest?.totalMarks ?? 0} total marks
+            (Pass: {previewTest?.passingPercent ?? 60}%)
+          </DialogDescription>
+          {previewTest?.instructions && (
+            <div className="mt-3 rounded-control border border-border bg-surface-2 p-3 text-[13px] text-text-2">
+              <strong className="text-text block mb-1">Candidate instructions</strong>
+              {previewTest.instructions}
+            </div>
+          )}
+          <div className="mt-4 space-y-3">
+            {(previewTest?.questions ?? []).map((q) => (
+              <div
+                key={q.id}
+                className="rounded-card border border-border bg-surface-2 p-4 space-y-2"
+              >
+                <div className="flex items-center justify-between text-[12px] text-text-3">
+                  <span>
+                    Q{q.order} · {q.type.replace('_', ' ')}
+                    {q.difficulty ? ` · ${q.difficulty}` : ''}
+                  </span>
+                  <span className="font-medium text-text">{q.marks} marks</span>
+                </div>
+                <p className="text-[14px] font-medium text-text">{q.prompt}</p>
+                {q.imageId && <DiagramImage imageId={q.imageId} alt={q.imageAlt} />}
+                {q.options && q.options.length > 0 && (
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[13px] text-text-2 pt-1">
+                    {q.options.map((opt, idx) => (
+                      <li key={idx} className="rounded border border-border bg-surface px-2.5 py-1.5">
+                        {String.fromCharCode(65 + idx)}. {opt}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={Boolean(confirmEndId)}

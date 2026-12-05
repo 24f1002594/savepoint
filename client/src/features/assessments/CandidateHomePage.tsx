@@ -29,8 +29,12 @@ export interface CandidateTestItem {
   title: string;
   roleTag: string;
   description: string;
+  instructions?: string | null;
   coverTone: string;
   durationSec: number;
+  totalMarks?: number;
+  passingScore?: number;
+  passingPercent?: number;
   windowStart: string;
   windowEnd: string;
   status: 'DRAFT' | 'PUBLISHED' | 'ENDED';
@@ -224,11 +228,11 @@ export function CandidateHomePage() {
 
       <main
         id="main-content"
-        className="mx-auto max-w-[1200px] px-4 sm:px-6 py-8 sm:py-12 space-y-10"
+        className="mx-auto max-w-[1200px] px-3.5 sm:px-6 py-5 sm:py-12 space-y-5 sm:space-y-10"
       >
-        <section className="space-y-2">
+        <section className="space-y-1 sm:space-y-2">
           <h1 className="type-display text-text">Welcome back, {firstName}</h1>
-          <p className="text-[16px] text-text-2">
+          <p className="text-[14px] sm:text-[16px] text-text-2">
             Your assessments save continuously and stay synced across every
             device.
           </p>
@@ -240,10 +244,10 @@ export function CandidateHomePage() {
           </section>
         )}
 
-        <section className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
+        <section className="space-y-4 sm:space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
             <div
-              className="flex flex-wrap items-center gap-2"
+              className="flex flex-wrap items-center gap-1.5 sm:gap-2"
               role="tablist"
               aria-label="Filter assessments"
             >
@@ -262,7 +266,7 @@ export function CandidateHomePage() {
                   aria-selected={filter === key}
                   onClick={() => changeFilter(key)}
                   className={cn(
-                    'h-9 rounded-pill border px-4 text-[14px] font-medium transition-colors cursor-pointer',
+                    'h-8 sm:h-9 rounded-pill border px-3 sm:px-4 text-[12px] sm:text-[14px] font-medium transition-colors cursor-pointer',
                     filter === key
                       ? 'border-accent bg-accent text-white'
                       : 'border-border bg-surface text-text-2 hover:border-border-strong hover:text-text'
@@ -275,35 +279,35 @@ export function CandidateHomePage() {
           </div>
 
           {loading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
               {Array.from({ length: 4 }).map((_, i) => (
                 <Card key={i} className="overflow-hidden flex flex-col">
-                  <Skeleton className="h-28 rounded-none" />
-                  <div className="p-5 space-y-3 flex-1">
+                  <Skeleton className="h-20 sm:h-28 rounded-none" />
+                  <div className="p-4 sm:p-5 space-y-2.5 sm:space-y-3 flex-1">
                     <Skeleton className="h-5 w-3/4" />
                     <Skeleton className="h-4 w-1/2" />
-                    <Skeleton className="h-12 w-full" />
-                    <Skeleton className="h-10 w-full mt-4" />
+                    <Skeleton className="h-10 sm:h-12 w-full" />
+                    <Skeleton className="h-9 sm:h-10 w-full mt-3 sm:mt-4" />
                   </div>
                 </Card>
               ))}
             </div>
           ) : error ? (
-            <Card className="p-8 text-center space-y-4">
-              <p className="text-[15px] text-state-error-fg">{error}</p>
+            <Card className="p-6 sm:p-8 text-center space-y-3 sm:space-y-4">
+              <p className="text-[14px] sm:text-[15px] text-state-error-fg">{error}</p>
               <Button variant="secondary" onClick={() => void loadHome()}>
                 <RefreshCw className="h-4 w-4" strokeWidth={1.75} />
                 <span>Retry</span>
               </Button>
             </Card>
           ) : filteredTests.length === 0 ? (
-            <Card className="p-12 text-center space-y-4">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-pill bg-accent-soft text-accent">
+            <Card className="p-8 sm:p-12 text-center space-y-3 sm:space-y-4">
+              <div className="mx-auto flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-pill bg-accent-soft text-accent">
                 <FileText className="h-5 w-5" strokeWidth={1.75} />
               </div>
               <div className="space-y-1">
                 <h3 className="type-h3 text-text">No assessments here</h3>
-                <p className="text-[14px] text-text-2">
+                <p className="text-[13px] sm:text-[14px] text-text-2">
                   Nothing matches the selected filter right now.
                 </p>
               </div>
@@ -314,7 +318,7 @@ export function CandidateHomePage() {
               )}
             </Card>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
               {filteredTests.map((test) => {
                 const cover =
                   COVER_STYLES[test.coverTone] ?? COVER_STYLES.indigo;
@@ -351,7 +355,7 @@ export function CandidateHomePage() {
                   >
                     <div
                       className={cn(
-                        'h-28 px-5 flex items-center justify-between',
+                        'h-20 sm:h-28 px-4 sm:px-5 flex items-center justify-between',
                         cover.bg,
                         cover.fg
                       )}
@@ -360,21 +364,21 @@ export function CandidateHomePage() {
                       <Badge tone={badge.tone}>{badge.label}</Badge>
                     </div>
 
-                    <div className="p-5 flex-1 flex flex-col justify-between gap-5">
-                      <div className="space-y-2">
-                        <p className="text-[12px] font-medium text-text-3">
+                    <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3.5 sm:gap-5">
+                      <div className="space-y-1.5 sm:space-y-2">
+                        <p className="text-[11px] sm:text-[12px] font-medium text-text-3">
                           {test.roleTag}
                         </p>
-                        <h3 className="text-[17px] leading-[24px] font-semibold text-text">
+                        <h3 className="text-[16px] sm:text-[17px] leading-[22px] sm:leading-[24px] font-semibold text-text">
                           {test.title}
                         </h3>
-                        <p className="text-[14px] leading-5 text-text-2 line-clamp-2">
+                        <p className="text-[13px] sm:text-[14px] leading-5 text-text-2 line-clamp-2">
                           {test.description}
                         </p>
                       </div>
 
-                      <div className="space-y-4">
-                        <div className="flex items-center justify-between text-[13px] text-text-2 border-t border-border pt-3 tabular-nums">
+                      <div className="space-y-3 sm:space-y-4">
+                        <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-text-2 border-t border-border pt-2.5 sm:pt-3 tabular-nums">
                           <span className="inline-flex items-center gap-1.5">
                             <Clock className="h-3.5 w-3.5 text-text-3" strokeWidth={1.75} />
                             {Math.round(test.durationSec / 60)} min

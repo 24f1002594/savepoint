@@ -8,7 +8,7 @@ export const Input = React.forwardRef<
   <input
     ref={ref}
     className={cn(
-      'flex h-10 w-full rounded-control border border-border bg-surface px-3 py-2 text-[15px] text-text placeholder:text-text-3 transition-colors duration-150 hover:border-border-strong focus:border-accent disabled:cursor-not-allowed disabled:opacity-50',
+      'flex h-9 sm:h-10 w-full rounded-control border border-border bg-surface px-3 py-1.5 sm:py-2 text-[14px] sm:text-[15px] text-text placeholder:text-text-3 transition-colors duration-150 hover:border-border-strong focus:border-accent disabled:cursor-not-allowed disabled:opacity-50',
       className
     )}
     {...props}
@@ -23,7 +23,7 @@ export const Textarea = React.forwardRef<
   <textarea
     ref={ref}
     className={cn(
-      'flex min-h-[120px] w-full rounded-control border border-border bg-surface px-3.5 py-3 text-[15px] leading-6 text-text placeholder:text-text-3 transition-colors duration-150 hover:border-border-strong focus:border-accent disabled:cursor-not-allowed disabled:opacity-50 resize-y',
+      'flex min-h-[96px] sm:min-h-[120px] w-full rounded-control border border-border bg-surface px-3 sm:px-3.5 py-2.5 sm:py-3 text-[14px] sm:text-[15px] leading-5 sm:leading-6 text-text placeholder:text-text-3 transition-colors duration-150 hover:border-border-strong focus:border-accent disabled:cursor-not-allowed disabled:opacity-50 resize-y',
       className
     )}
     {...props}
@@ -52,23 +52,23 @@ export function RadioCard({
       disabled={disabled}
       onClick={onSelect}
       className={cn(
-        'w-full min-h-[56px] flex items-center justify-between gap-4 px-4 py-3.5 rounded-card border text-left transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+        'w-full min-h-[46px] sm:min-h-[56px] flex items-center justify-between gap-3 sm:gap-4 px-3 sm:px-4 py-2.5 sm:py-3.5 rounded-card border text-left transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
         checked
           ? 'border-accent bg-accent-soft text-text'
           : 'border-border bg-surface text-text hover:border-border-strong hover:bg-surface-2'
       )}
     >
-      <span className="flex items-center gap-3.5">
+      <span className="flex items-center gap-3 sm:gap-3.5">
         <span
           className={cn(
-            'h-5 w-5 shrink-0 rounded-full border flex items-center justify-center',
+            'h-4 w-4 sm:h-5 sm:w-5 shrink-0 rounded-full border flex items-center justify-center',
             checked ? 'border-accent bg-accent' : 'border-border-strong bg-surface'
           )}
           aria-hidden="true"
         >
-          {checked && <span className="h-2 w-2 rounded-full bg-white" />}
+          {checked && <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-white" />}
         </span>
-        <span className="text-[15px] leading-[22px] font-medium">{label}</span>
+        <span className="text-[14px] sm:text-[15px] leading-[20px] sm:leading-[22px] font-medium">{label}</span>
       </span>
       {shortcutKey && (
         <kbd

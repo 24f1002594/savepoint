@@ -164,14 +164,14 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     await expect(recPage).toHaveURL(/\/recruiter\/tests/);
 
     await recPage.goto(`/recruiter/attempts/${attemptId}`);
-    await expect(recPage.getByTestId('recruiter-attempt-score')).toContainText('0 / 16');
+    await expect(recPage.getByTestId('recruiter-attempt-score')).toContainText('0 / 30');
 
     await recPage.getByTestId('include-flagged-test-frontend-systems-q2').click();
-    await expect(recPage.getByTestId('recruiter-attempt-score')).toContainText('2 / 16');
+    await expect(recPage.getByTestId('recruiter-attempt-score')).toContainText('2 / 30');
 
     await recPage.getByTestId('grade-input-test-frontend-systems-q7').fill('3');
     await recPage.getByTestId('save-grade-test-frontend-systems-q7').click();
-    await expect(recPage.getByTestId('recruiter-attempt-score')).toContainText('5 / 20');
+    await expect(recPage.getByTestId('recruiter-attempt-score')).toContainText('5 / 34');
 
     await expect(recPage.getByText('Recruiter flag decision')).toBeVisible();
     await expect(recPage.getByText('Short answer graded')).toBeVisible();

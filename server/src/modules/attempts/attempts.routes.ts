@@ -15,6 +15,105 @@ import { getIO } from '../../sync/socket.js';
 
 export const attemptsRouter = Router();
 
+function parseMultiChoiceValue(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return Array.from(new Set(raw.map((v) => String(v).trim()).filter(Boolean))).sort();
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed)) {
+          return Array.from(
+            new Set(parsed.map((v) => String(v).trim()).filter(Boolean))
+          ).sort();
+        }
+      } catch {
+        // Fall through
+      }
+    }
+    return [trimmed];
+  }
+  return [];
+}
+
+function hasNonEmptyAnswer(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  return String(value).trim() !== '';
+}
+
+function scoreQuestionField(
+  q: {
+    type: string;
+    allowMultiple: boolean;
+    correctOption: string | null;
+    correctOptions: Prisma.JsonValue | null;
+    correctInteger: number | null;
+    marks: number;
+  },
+  field: {
+    value: Prisma.JsonValue;
+    isFlagged: boolean;
+    flagOverride: string | null;
+    manualScore: number | null;
+  } | undefined
+): { awarded: number; countsInMaxScore: boolean; answered: boolean; excluded: boolean } {
+  const isManual = q.type === 'SHORT_TEXT';
+  const countsInMaxScore =
+    !isManual || (field?.manualScore !== null && field?.manualScore !== undefined);
+  const answered = Boolean(field && hasNonEmptyAnswer(field.value));
+  if (!field || !answered) {
+    return { awarded: 0, countsInMaxScore, answered: false, excluded: false };
+  }
+
+  const excluded =
+    field.flagOverride === 'EXCLUDED' ||
+    (field.isFlagged && field.flagOverride !== 'INCLUDED');
+  if (excluded) {
+    return { awarded: 0, countsInMaxScore, answered: true, excluded: true };
+  }
+
+  if (q.type === 'MULTI_CHOICE' || (q.type === 'MCQ' && q.allowMultiple)) {
+    const selected = parseMultiChoiceValue(field.value);
+    const expected = parseMultiChoiceValue(q.correctOptions);
+    const exact =
+      expected.length > 0 &&
+      selected.length === expected.length &&
+      selected.every((v, idx) => v === expected[idx]);
+    return { awarded: exact ? q.marks : 0, countsInMaxScore, answered: true, excluded: false };
+  }
+
+  if (q.type === 'SINGLE_CHOICE' || q.type === 'MCQ') {
+    const exact = String(field.value) === String(q.correctOption);
+    return { awarded: exact ? q.marks : 0, countsInMaxScore, answered: true, excluded: false };
+  }
+
+  if (q.type === 'INTEGER') {
+    const raw = String(field.value).trim();
+    const isInt = /^-?\d+$/.test(raw);
+    const exact = isInt && q.correctInteger !== null && Number(raw) === q.correctInteger;
+    return { awarded: exact ? q.marks : 0, countsInMaxScore, answered: true, excluded: false };
+  }
+
+  if (
+    q.type === 'SHORT_TEXT' &&
+    field.manualScore !== null &&
+    field.manualScore !== undefined
+  ) {
+    return {
+      awarded: Math.min(q.marks, Math.max(0, field.manualScore)),
+      countsInMaxScore,
+      answered: true,
+      excluded: false,
+    };
+  }
+
+  return { awarded: 0, countsInMaxScore, answered: true, excluded: false };
+}
+
 export async function finalizeAttemptScore(
   attemptId: string,
   nextStatus: 'SUBMITTED' | 'ENDED_BY_RECRUITER' | 'EXPIRED',
@@ -52,47 +151,17 @@ export async function finalizeAttemptScore(
 
   for (const q of attempt.test.questions) {
     const field = fieldMap.get(`answer.${q.id}`);
-    const hasAnswer =
-      Boolean(field) &&
-      field!.value !== null &&
-      field!.value !== undefined &&
-      String(field!.value).trim() !== '';
-
-    if (q.type === 'MCQ') {
-      maxScore += q.marks;
-    } else {
+    if (q.type === 'SHORT_TEXT') {
       shortAnswerCount += 1;
-      if (field?.manualScore !== null && field?.manualScore !== undefined) {
-        maxScore += q.marks;
-      }
     }
 
-    if (!hasAnswer) {
-      continue;
+    const res = scoreQuestionField(q, field);
+    if (res.countsInMaxScore) maxScore += q.marks;
+    if (res.answered) {
+      answeredCount += 1;
+      if (field?.isFlagged) flaggedCount += 1;
     }
-
-    answeredCount += 1;
-    const isExcluded =
-      field!.flagOverride === 'EXCLUDED' ||
-      (field!.isFlagged && field!.flagOverride !== 'INCLUDED');
-
-    if (field!.isFlagged) {
-      flaggedCount += 1;
-    }
-
-    if (isExcluded) {
-      continue;
-    }
-
-    if (q.type === 'MCQ' && String(field!.value) === String(q.correctOption)) {
-      score += q.marks;
-    } else if (
-      q.type === 'SHORT_TEXT' &&
-      field!.manualScore !== null &&
-      field!.manualScore !== undefined
-    ) {
-      score += Math.min(q.marks, Math.max(0, field!.manualScore));
-    }
+    score += res.awarded;
   }
 
   const updated = await tx.attempt.update({
@@ -194,6 +263,10 @@ attemptsRouter.post('/tests/:testId/start', requireAuth, async (req: AuthedReque
     res.status(400).json({ error: 'This assessment is not currently open' });
     return;
   }
+  if (now.getTime() < test.windowStart.getTime()) {
+    res.status(400).json({ error: 'The assessment availability window has not started yet' });
+    return;
+  }
   if (now.getTime() > test.windowEnd.getTime()) {
     res.status(400).json({ error: 'The assessment window has closed' });
     return;
@@ -249,8 +322,12 @@ attemptsRouter.get('/attempts/:id', requireAuth, async (req: AuthedRequest, res)
           title: true,
           roleTag: true,
           description: true,
+          instructions: true,
           durationSec: true,
           extendedSec: true,
+          totalMarks: true,
+          passingScore: true,
+          passingPercent: true,
           windowStart: true,
           windowEnd: true,
           status: true,
@@ -263,8 +340,14 @@ attemptsRouter.get('/attempts/:id', requireAuth, async (req: AuthedRequest, res)
               id: true,
               order: true,
               type: true,
+              difficulty: true,
               prompt: true,
               options: true,
+              allowMultiple: true,
+              minWords: true,
+              maxWords: true,
+              imageId: true,
+              imageAlt: true,
               marks: true,
             },
           },
@@ -297,6 +380,42 @@ attemptsRouter.get('/attempts/:id', requireAuth, async (req: AuthedRequest, res)
   });
 
   const { createdById: _hidden, ...publicTest } = attempt.test;
+  let evaluations: Record<
+    string,
+    { expectedAnswer: unknown; explanation: string | null }
+  > | undefined;
+  if (
+    attempt.status === 'SUBMITTED' ||
+    attempt.status === 'EXPIRED' ||
+    attempt.status === 'ENDED_BY_RECRUITER'
+  ) {
+    const answerKeys = await prisma.question.findMany({
+      where: { testId: attempt.testId },
+      select: {
+        id: true,
+        type: true,
+        allowMultiple: true,
+        correctOption: true,
+        correctOptions: true,
+        correctInteger: true,
+        explanation: true,
+      },
+    });
+    evaluations = {};
+    for (const q of answerKeys) {
+      const expected =
+        q.type === 'MULTI_CHOICE' || (q.type === 'MCQ' && q.allowMultiple)
+          ? q.correctOptions
+          : q.type === 'INTEGER'
+            ? q.correctInteger
+            : q.correctOption;
+      evaluations[q.id] = {
+        expectedAnswer: expected ?? null,
+        explanation: q.explanation ?? null,
+      };
+    }
+  }
+
   res.json({
     attempt: {
       ...attempt,
@@ -304,6 +423,7 @@ attemptsRouter.get('/attempts/:id', requireAuth, async (req: AuthedRequest, res)
       activeDeviceLabel: activeDevice?.label ?? 'Another device',
     },
     fields,
+    ...(evaluations ? { evaluations } : {}),
   });
 });
 
@@ -977,16 +1097,9 @@ async function computeLiveScoreOnly(
   let maxScore = 0;
   for (const q of attempt.test.questions) {
     const f = fieldMap.get(`answer.${q.id}`);
-    if (q.type === 'MCQ') maxScore += q.marks;
-    else if (f?.manualScore !== null && f?.manualScore !== undefined) maxScore += q.marks;
-    if (!f) continue;
-    const isExcluded =
-      f.flagOverride === 'EXCLUDED' || (f.isFlagged && f.flagOverride !== 'INCLUDED');
-    if (isExcluded) continue;
-    if (q.type === 'MCQ' && String(f.value) === String(q.correctOption)) score += q.marks;
-    if (q.type === 'SHORT_TEXT' && f.manualScore !== null && f.manualScore !== undefined) {
-      score += Math.min(q.marks, Math.max(0, f.manualScore));
-    }
+    const res = scoreQuestionField(q, f);
+    if (res.countsInMaxScore) maxScore += q.marks;
+    score += res.awarded;
   }
   await tx.attempt.update({ where: { id: attemptId }, data: { score, maxScore } });
   return { score, maxScore };

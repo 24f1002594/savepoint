@@ -12,6 +12,9 @@ test.describe('Design QA, 3-Way Merge, Keyboard Flow, Crash Benchmark & Screensh
 
     // --- 1. Sign-in screenshots (Light & Dark) + Design System page ---
     const ctx1 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx1.addInitScript(() => {
+      window.localStorage.setItem('savepoint-inspector', '1');
+    });
     const page1 = await ctx1.newPage();
     await page1.goto('/signin');
     await page1.waitForTimeout(300);
@@ -91,7 +94,7 @@ test.describe('Design QA, 3-Way Merge, Keyboard Flow, Crash Benchmark & Screensh
     await page1.keyboard.press('f');
     await expect(page1.getByText('Flagged for review')).toBeVisible();
     await page1.keyboard.press('ArrowRight');
-    await expect(page1.getByText(/Question 2 \/ 10/)).toBeVisible();
+    await expect(page1.getByText(/Question 2 \/ 16/)).toBeVisible();
 
     // Navigator button aria-label check
     await expect(
@@ -100,17 +103,17 @@ test.describe('Design QA, 3-Way Merge, Keyboard Flow, Crash Benchmark & Screensh
 
     // Capture Paged view on Q1 (shows answered + Selected badge) and verify List view toggle
     await page1.keyboard.press('ArrowLeft');
-    await expect(page1.getByText(/Question 1 \/ 10/)).toBeVisible();
+    await expect(page1.getByText(/Question 1 \/ 16/)).toBeVisible();
     await page1.screenshot({ path: path.join(SCREENSHOTS_DIR, '04-attempt-exam-paged.png') });
     await page1.getByTestId('view-toggle-list').click();
     await expect(page1.getByTestId('list-view-container')).toBeVisible();
-    await expect(page1.getByText(/Question 1 \/ 10/)).toBeVisible();
-    await expect(page1.getByText(/Question 2 \/ 10/)).toBeVisible();
+    await expect(page1.getByText(/Question 1 \/ 16/)).toBeVisible();
+    await expect(page1.getByText(/Question 2 \/ 16/)).toBeVisible();
     await page1.screenshot({ path: path.join(SCREENSHOTS_DIR, '04b-attempt-exam-list.png') });
     await page1.getByTestId('view-toggle-paged').click();
     await expect(page1.getByTestId('list-view-container')).toBeHidden();
     await page1.keyboard.press('ArrowRight');
-    await expect(page1.getByText(/Question 2 \/ 10/)).toBeVisible();
+    await expect(page1.getByText(/Question 2 \/ 16/)).toBeVisible();
 
     // '?' opens shortcuts dialog
     await page1.keyboard.press('?');

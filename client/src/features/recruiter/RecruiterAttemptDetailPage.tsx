@@ -23,6 +23,7 @@ import { Badge, Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/controls';
 import { Input } from '@/components/ui/input';
+import { DiagramImage } from '@/components/DiagramImage';
 import { RecruiterShell } from './RecruiterShell';
 
 interface AttemptEventItem {
@@ -70,9 +71,18 @@ interface AttemptDetailData {
       questions: Array<{
         id: string;
         order: number;
-        type: 'MCQ' | 'SHORT_TEXT';
+        type: 'MCQ' | 'SINGLE_CHOICE' | 'MULTI_CHOICE' | 'INTEGER' | 'SHORT_TEXT';
+        difficulty?: string;
+        allowMultiple?: boolean;
         prompt: string;
         correctOption?: string | null;
+        correctOptions?: string[] | null;
+        correctInteger?: number | null;
+        explanation?: string | null;
+        minWords?: number | null;
+        maxWords?: number | null;
+        imageId?: string | null;
+        imageAlt?: string | null;
         marks: number;
       }>;
     };
@@ -285,10 +295,10 @@ export function RecruiterAttemptDetailPage() {
             </Button>
           </Card>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-4 sm:space-y-6">
             {/* Summary Header */}
-            <Card className="p-6 flex flex-wrap items-start justify-between gap-6">
-              <div className="space-y-1.5">
+            <Card className="p-4 sm:p-6 flex flex-wrap items-start justify-between gap-4 sm:gap-6">
+              <div className="space-y-1 sm:space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="type-h2 text-text">
                     {data.attempt.candidate.name}
@@ -298,7 +308,7 @@ export function RecruiterAttemptDetailPage() {
                     <Badge tone="offline">Flagged activity</Badge>
                   )}
                 </div>
-                <p className="text-[14px] text-text-2">
+                <p className="text-[13px] sm:text-[14px] text-text-2">
                   {data.attempt.candidate.email}
                   {data.attempt.candidate.college
                     ? ` · ${data.attempt.candidate.college}`
@@ -307,14 +317,14 @@ export function RecruiterAttemptDetailPage() {
                     ? ` · ${data.attempt.candidate.branch}`
                     : ''}
                 </p>
-                <p className="text-[13px] text-text-3">
+                <p className="text-[12px] sm:text-[13px] text-text-3">
                   {data.attempt.test.title} · Epoch {data.attempt.sessionEpoch} ·{' '}
                   {data.opsCount} synced operations · Offline used{' '}
                   {formatDuration(Math.floor(data.attempt.offlineUsedMs / 1000))}
                 </p>
               </div>
 
-              <div className="text-right">
+              <div className="text-left sm:text-right">
                 <span className="text-[12px] text-text-3 block">
                   Total score
                 </span>
@@ -323,16 +333,16 @@ export function RecruiterAttemptDetailPage() {
                   data-testid="recruiter-attempt-score"
                 >
                   {data.attempt.score ?? 0}{' '}
-                  <span className="text-[20px] font-normal text-text-3">
+                  <span className="text-[16px] sm:text-[20px] font-normal text-text-3">
                     / {data.attempt.maxScore ?? 0}
                   </span>
                 </span>
               </div>
             </Card>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
               {/* Event Timeline */}
-              <Card className="lg:col-span-5 p-6 space-y-5">
+              <Card className="lg:col-span-5 p-4 sm:p-6 space-y-4 sm:space-y-5">
                 <h2 className="type-h3 text-text">Audit Event Timeline</h2>
                 <ol className="relative border-l border-border ml-3 space-y-5">
                   {data.attempt.events.map((ev) => {
@@ -379,9 +389,52 @@ export function RecruiterAttemptDetailPage() {
                   {data.attempt.test.questions.map((q) => {
                     const fieldKey = `answer.${q.id}`;
                     const field = data.fields.find((f) => f.fieldKey === fieldKey);
-                    const val = field?.value ? String(field.value) : null;
-                    const isCorrect =
-                      q.type === 'MCQ' && val && val === q.correctOption;
+                    const rawVal = field?.value;
+                    const isMulti =
+                      q.type === 'MULTI_CHOICE' || (q.type === 'MCQ' && Boolean(q.allowMultiple));
+                    const isSingle =
+                      q.type === 'SINGLE_CHOICE' || (q.type === 'MCQ' && !q.allowMultiple);
+                    const parsedMulti: string[] = isMulti
+                      ? Array.isArray(rawVal)
+                        ? rawVal.map(String)
+                        : typeof rawVal === 'string' && rawVal.startsWith('[')
+                          ? (JSON.parse(rawVal) as unknown[]).map(String)
+                          : rawVal
+                            ? [String(rawVal)]
+                            : []
+                      : [];
+                    const val = isMulti
+                      ? parsedMulti.length > 0
+                        ? parsedMulti.join(', ')
+                        : null
+                      : rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== ''
+                        ? String(rawVal)
+                        : null;
+
+                    const isCorrect = (() => {
+                      if (!val) return false;
+                      if (isSingle) return val === q.correctOption;
+                      if (isMulti) {
+                        const expected = Array.isArray(q.correctOptions)
+                          ? [...q.correctOptions].sort()
+                          : [];
+                        const got = [...parsedMulti].sort();
+                        return (
+                          expected.length > 0 &&
+                          got.length === expected.length &&
+                          got.every((v, idx) => v === expected[idx])
+                        );
+                      }
+                      if (q.type === 'INTEGER') {
+                        return (
+                          /^-?\d+$/.test(val.trim()) &&
+                          q.correctInteger !== null &&
+                          Number(val.trim()) === q.correctInteger
+                        );
+                      }
+                      return false;
+                    })();
+                    const isAutoGradable = q.type !== 'SHORT_TEXT';
                     const isIncluded =
                       field?.flagOverride === 'INCLUDED' ||
                       (!field?.isFlagged && field?.flagOverride !== 'EXCLUDED');
@@ -394,7 +447,8 @@ export function RecruiterAttemptDetailPage() {
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[12px] font-medium text-text-3">
-                            Q{q.order} · {q.type} · {q.marks}m
+                            Q{q.order} · {q.type.replace('_', ' ')}
+                            {q.difficulty ? ` · ${q.difficulty}` : ''} · {q.marks}m
                           </span>
                           <div className="flex flex-wrap items-center gap-1.5">
                             {field?.isFlagged && (
@@ -407,7 +461,7 @@ export function RecruiterAttemptDetailPage() {
                                 {isIncluded ? 'Included in score' : 'Excluded'}
                               </Badge>
                             )}
-                            {q.type === 'MCQ' && val && (
+                            {isAutoGradable && val && (
                               <Badge tone={isCorrect ? 'saved' : 'error'}>
                                 {isCorrect ? 'Correct' : 'Incorrect'}
                               </Badge>
@@ -426,11 +480,28 @@ export function RecruiterAttemptDetailPage() {
                           {q.prompt}
                         </p>
 
+                        {q.imageId && (
+                          <DiagramImage imageId={q.imageId} alt={q.imageAlt} />
+                        )}
+
                         <div className="rounded-control border border-border bg-surface p-3 text-[13px] text-text">
                           {val || (
                             <span className="text-text-3">No answer provided</span>
                           )}
                         </div>
+
+                        {isAutoGradable && (
+                          <p className="text-[12px] text-text-3">
+                            Expected:{' '}
+                            <span className="font-medium text-text-2">
+                              {isMulti
+                                ? (q.correctOptions ?? []).join(', ')
+                                : q.type === 'INTEGER'
+                                  ? String(q.correctInteger ?? '—')
+                                  : q.correctOption ?? '—'}
+                            </span>
+                          </p>
+                        )}
 
                         {/* Include / Exclude Flagged Answer Controls */}
                         {field?.isFlagged && (

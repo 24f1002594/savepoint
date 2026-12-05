@@ -8,6 +8,9 @@ test.describe('SavePoint Two-Device & Offline StateSync E2E', () => {
     const contextA = await browser.newContext({
       viewport: { width: 390, height: 844 },
     });
+    await contextA.addInitScript(() => {
+      window.localStorage.setItem('savepoint-inspector', '1');
+    });
     const pageA = await contextA.newPage();
 
     const capturedApiPayloads: string[] = [];
@@ -86,6 +89,9 @@ test.describe('SavePoint Two-Device & Offline StateSync E2E', () => {
     // 4. Device B (Desktop) logs in as same candidate -> sees Resume Card -> takes over
     const contextB = await browser.newContext({
       viewport: { width: 1280, height: 800 },
+    });
+    await contextB.addInitScript(() => {
+      window.localStorage.setItem('savepoint-inspector', '1');
     });
     const pageB = await contextB.newPage();
     await pageB.goto('/');

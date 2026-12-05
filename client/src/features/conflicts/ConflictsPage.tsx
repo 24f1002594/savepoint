@@ -76,19 +76,19 @@ export function ConflictsPage() {
     <div className="min-h-screen bg-bg">
       <AppHeader />
 
-      <main id="main-content" className="mx-auto max-w-[1000px] px-4 sm:px-6 py-10 space-y-8">
+      <main id="main-content" className="mx-auto max-w-[1000px] px-3.5 sm:px-6 py-5 sm:py-10 space-y-5 sm:space-y-8">
         <button
           type="button"
           onClick={() => navigate(-1)}
-          className="inline-flex items-center gap-1.5 text-[14px] text-text-2 hover:text-text cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-[13px] sm:text-[14px] text-text-2 hover:text-text cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
           <span>Back</span>
         </button>
 
-        <div className="space-y-2">
+        <div className="space-y-1.5 sm:space-y-2">
           <h1 className="type-h1 text-text">Sync & Conflict Review</h1>
-          <p className="text-[15px] text-text-2 max-w-2xl">
+          <p className="text-[14px] sm:text-[15px] text-text-2 max-w-2xl">
             SavePoint uses per-field conflict policies. Profile and test draft
             edits ask you to choose; assessment answers always keep the active
             device session and log older offline edits for clarity.
@@ -96,24 +96,24 @@ export function ConflictsPage() {
         </div>
 
         {loading ? (
-          <Card className="p-6 space-y-4">
+          <Card className="p-4 sm:p-6 space-y-3 sm:space-y-4">
             <Skeleton className="h-6 w-56" />
-            <Skeleton className="h-28 w-full" />
+            <Skeleton className="h-24 sm:h-28 w-full" />
           </Card>
         ) : conflicts.length === 0 ? (
-          <Card className="p-12 text-center space-y-3">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-pill bg-state-saved-bg text-state-saved-fg">
+          <Card className="p-8 sm:p-12 text-center space-y-3">
+            <div className="mx-auto flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-pill bg-state-saved-bg text-state-saved-fg">
               <CheckCircle2 className="h-5 w-5" strokeWidth={1.75} />
             </div>
             <h2 className="type-h3 text-text">Everything is in sync</h2>
-            <p className="text-[14px] text-text-2">
+            <p className="text-[13px] sm:text-[14px] text-text-2">
               No conflicting edits require your attention.
             </p>
           </Card>
         ) : (
-          <div className="space-y-8">
+          <div className="space-y-6 sm:space-y-8">
             {pendingUserResolves.length > 0 && (
-              <section className="space-y-4">
+              <section className="space-y-3 sm:space-y-4">
                 <div className="flex items-center gap-2">
                   <ShieldAlert className="h-4 w-4 text-state-attention-fg" />
                   <h2 className="type-h3 text-text">
@@ -124,22 +124,22 @@ export function ConflictsPage() {
                 {pendingUserResolves.map((c) => (
                   <Card
                     key={c.id}
-                    className="p-5 sm:p-6 space-y-4"
+                    className="p-4 sm:p-6 space-y-3.5 sm:space-y-4"
                     data-testid="merge-row"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h3 className="text-[16px] font-semibold text-text">
+                        <h3 className="text-[15px] sm:text-[16px] font-semibold text-text">
                           {getFieldLabel(c.entityType, c.fieldKey)}
                         </h3>
-                        <p className="text-[13px] text-text-2">
+                        <p className="text-[12px] sm:text-[13px] text-text-2">
                           {c.explanation || 'Edited on two devices before syncing.'}
                         </p>
                       </div>
                       <Badge tone="attention">user-resolves</Badge>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
                       <MergeColumn
                         title="Original"
                         value={formatVal(c.baseValue)}

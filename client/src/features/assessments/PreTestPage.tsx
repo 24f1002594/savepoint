@@ -165,25 +165,25 @@ export function PreTestPage() {
     <div className="min-h-screen bg-bg">
       <AppHeader />
 
-      <main id="main-content" className="mx-auto max-w-[680px] px-4 sm:px-6 py-10">
+      <main id="main-content" className="mx-auto max-w-[680px] px-3.5 sm:px-6 py-5 sm:py-10">
         <button
           type="button"
           onClick={() => navigate('/home')}
-          className="mb-6 inline-flex items-center gap-1.5 text-[14px] text-text-2 hover:text-text cursor-pointer"
+          className="mb-4 sm:mb-6 inline-flex items-center gap-1.5 text-[13px] sm:text-[14px] text-text-2 hover:text-text cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
           <span>Back to assessments</span>
         </button>
 
         {loading ? (
-          <Card className="p-8 space-y-4">
-            <Skeleton className="h-8 w-2/3" />
+          <Card className="p-5 sm:p-8 space-y-3 sm:space-y-4">
+            <Skeleton className="h-7 sm:h-8 w-2/3" />
             <Skeleton className="h-4 w-1/2" />
-            <Skeleton className="h-32 w-full" />
+            <Skeleton className="h-28 sm:h-32 w-full" />
           </Card>
         ) : !test ? (
-          <Card className="p-8 space-y-4 text-center">
-            <p className="text-[15px] text-state-error-fg">
+          <Card className="p-6 sm:p-8 space-y-4 text-center">
+            <p className="text-[14px] sm:text-[15px] text-state-error-fg">
               {error || 'Assessment not found.'}
             </p>
             <Button variant="secondary" onClick={() => navigate('/home')}>
@@ -191,30 +191,36 @@ export function PreTestPage() {
             </Button>
           </Card>
         ) : (
-          <Card className="p-6 sm:p-8 rounded-dialog shadow-md space-y-8">
-            <div className="space-y-2">
-              <p className="text-[13px] font-medium text-text-3">
+          <Card className="p-4 sm:p-8 rounded-dialog shadow-md space-y-5 sm:space-y-8">
+            <div className="space-y-1.5 sm:space-y-2">
+              <p className="text-[12px] sm:text-[13px] font-medium text-text-3">
                 {test.roleTag}
               </p>
               <h1 className="type-h1 text-text">{test.title}</h1>
-              <p className="text-[15px] text-text-2">{test.description}</p>
+              <p className="text-[14px] sm:text-[15px] text-text-2">{test.description}</p>
+              {test.instructions && (
+                <div className="mt-2.5 sm:mt-3 rounded-control border border-border bg-surface-2 p-3 sm:p-3.5 text-[12px] sm:text-[13px] text-text-2">
+                  <strong className="text-text block mb-0.5 sm:mb-1">Assessment instructions</strong>
+                  {test.instructions}
+                </div>
+              )}
             </div>
 
-            <div className="space-y-4 border-t border-border pt-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[16px] font-semibold text-text">
+            <div className="space-y-3 sm:space-y-4 border-t border-border pt-4 sm:pt-6">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
+                <h2 className="text-[15px] sm:text-[16px] font-semibold text-text">
                   Confirm your details
                 </h2>
-                <span className="text-[12px] text-text-3">
+                <span className="text-[11px] sm:text-[12px] text-text-3">
                   Synced across devices (3-way merge protected)
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 gap-4">
-                <div className="space-y-1.5">
+              <div className="grid grid-cols-1 gap-3 sm:gap-4">
+                <div className="space-y-1 sm:space-y-1.5">
                   <label
                     htmlFor="cand-name"
-                    className="block text-[14px] font-medium text-text"
+                    className="block text-[13px] sm:text-[14px] font-medium text-text"
                   >
                     Full name
                   </label>
@@ -224,11 +230,11 @@ export function PreTestPage() {
                     onChange={(e) => handleDetailChange('name', e.target.value)}
                   />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                  <div className="space-y-1 sm:space-y-1.5">
                     <label
                       htmlFor="cand-college"
-                      className="block text-[14px] font-medium text-text"
+                      className="block text-[13px] sm:text-[14px] font-medium text-text"
                     >
                       College / University
                     </label>
@@ -240,10 +246,10 @@ export function PreTestPage() {
                       }
                     />
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1 sm:space-y-1.5">
                     <label
                       htmlFor="cand-branch"
-                      className="block text-[14px] font-medium text-text"
+                      className="block text-[13px] sm:text-[14px] font-medium text-text"
                     >
                       Branch / Specialization
                     </label>
@@ -259,11 +265,11 @@ export function PreTestPage() {
               </div>
             </div>
 
-            <div className="rounded-card border border-border bg-surface-2 p-5 space-y-3">
-              <h2 className="text-[15px] font-semibold text-text">
+            <div className="rounded-card border border-border bg-surface-2 p-3.5 sm:p-5 space-y-2.5 sm:space-y-3">
+              <h2 className="text-[14px] sm:text-[15px] font-semibold text-text">
                 How SavePoint protects your progress
               </h2>
-              <ul className="space-y-2.5 text-[14px] text-text-2">
+              <ul className="space-y-2 sm:space-y-2.5 text-[13px] sm:text-[14px] text-text-2">
                 <li className="flex items-start gap-2.5">
                   <CheckCircle2
                     className="h-4 w-4 text-state-saved-fg shrink-0 mt-0.5"

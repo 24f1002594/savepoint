@@ -66,7 +66,7 @@ export function TimerDisplay({
         role="timer"
         aria-label={`Time remaining ${formatDuration(remainingSec)}`}
         className={cn(
-          'inline-flex items-center gap-2 rounded-pill border px-3 py-1 type-timer',
+          'inline-flex items-center gap-1.5 sm:gap-2 rounded-pill border px-2.5 sm:px-3 py-0.5 sm:py-1 type-timer',
           isCritical
             ? 'bg-state-error-bg text-state-error-fg border-state-error-fg/30'
             : isWarning
@@ -75,9 +75,9 @@ export function TimerDisplay({
         )}
       >
         {isCritical || isWarning ? (
-          <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+          <AlertTriangle className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" strokeWidth={1.75} />
         ) : (
-          <Clock className="h-4 w-4 shrink-0 text-text-3" strokeWidth={1.75} />
+          <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-text-3" strokeWidth={1.75} />
         )}
         <span>{formatDuration(remainingSec)}</span>
       </div>

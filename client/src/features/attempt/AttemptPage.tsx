@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Check,
   CheckCircle2,
   CloudOff,
@@ -13,7 +14,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { RevalidationResponse } from '@savepoint/shared';
+import { countWords, type RevalidationResponse } from '@savepoint/shared';
 import { apiFetch } from '@/engine/api';
 import {
   enqueueFieldChange,
@@ -39,7 +40,9 @@ import {
   subscribeSocketEvents,
   useTabGuard,
 } from '@/engine/sync/socketClient';
+import { isInspectorEnabled } from '@/lib/debugFlags';
 import { cn } from '@/lib/utils';
+import { DiagramImage } from '@/components/DiagramImage';
 import { QuestionNavigator } from '@/components/QuestionNavigator';
 import {
   QuestionStrip,
@@ -50,7 +53,7 @@ import { TimerDisplay } from '@/components/TimerDisplay';
 import { Badge, Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/controls';
-import { Textarea } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -62,9 +65,15 @@ import {
 interface AttemptQuestion {
   id: string;
   order: number;
-  type: 'MCQ' | 'SHORT_TEXT';
+  type: 'MCQ' | 'SINGLE_CHOICE' | 'MULTI_CHOICE' | 'INTEGER' | 'SHORT_TEXT';
+  difficulty?: 'EASY' | 'MEDIUM' | 'HARD';
   prompt: string;
   options?: string[] | null;
+  allowMultiple?: boolean;
+  minWords?: number | null;
+  maxWords?: number | null;
+  imageId?: string | null;
+  imageAlt?: string | null;
   marks: number;
 }
 
@@ -82,11 +91,36 @@ interface AttemptPayload {
     id: string;
     title: string;
     roleTag: string;
+    instructions?: string | null;
     durationSec: number;
+    totalMarks?: number;
+    passingScore?: number;
+    passingPercent?: number;
     offlineBudgetSec: number;
     graceSec: number;
     questions: AttemptQuestion[];
   };
+}
+
+function isMultiQuestion(q: AttemptQuestion): boolean {
+  return q.type === 'MULTI_CHOICE' || (q.type === 'MCQ' && Boolean(q.allowMultiple));
+}
+
+function isSingleQuestion(q: AttemptQuestion): boolean {
+  return q.type === 'SINGLE_CHOICE' || (q.type === 'MCQ' && !q.allowMultiple);
+}
+
+function parseMultiAnswer(raw: string | undefined): string[] {
+  if (!raw || !raw.trim()) return [];
+  if (raw.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) return parsed.map(String);
+    } catch {
+      // Fall through
+    }
+  }
+  return [raw];
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -119,6 +153,7 @@ export function AttemptPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -131,6 +166,8 @@ export function AttemptPage() {
   const [takingOver, setTakingOver] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const currentIdxRef = useRef(0);
+  currentIdxRef.current = currentIdx;
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoredOnceRef = useRef(false);
 
@@ -145,7 +182,7 @@ export function AttemptPage() {
       viewStyleOverride?: AttemptViewStyle
     ) => {
       if (!attemptId || !attempt) return;
-      const step = stepOverride ?? currentIdx;
+      const step = stepOverride ?? currentIdxRef.current;
       const mode = viewModeOverride ?? viewMode;
       const style = viewStyleOverride ?? viewStyle;
       const activeEl = document.activeElement as HTMLElement | null;
@@ -248,8 +285,14 @@ export function AttemptPage() {
         const nextAnswers: Record<string, string> = {};
         const nextFlags: Record<string, boolean> = {};
         for (const [k, v] of Object.entries(hydratedMap)) {
-          if (k.startsWith('answer.') && typeof v.value === 'string') {
-            nextAnswers[k.slice('answer.'.length)] = v.value;
+          if (k.startsWith('answer.')) {
+            if (Array.isArray(v.value)) {
+              nextAnswers[k.slice('answer.'.length)] = JSON.stringify(v.value);
+            } else if (typeof v.value === 'string') {
+              nextAnswers[k.slice('answer.'.length)] = v.value;
+            } else if (typeof v.value === 'number') {
+              nextAnswers[k.slice('answer.'.length)] = String(v.value);
+            }
           } else if (k.startsWith('flag.')) {
             nextFlags[k.slice('flag.'.length)] = Boolean(v.value);
           }
@@ -276,26 +319,28 @@ export function AttemptPage() {
           }
 
           requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              window.scrollTo(0, snap.uiState.scrollY || 0);
-              const focusTarget = snap.uiState.focusedField
-                ? document.getElementById(snap.uiState.focusedField)
-                : textareaRef.current;
-              if (focusTarget instanceof HTMLTextAreaElement) {
-                focusTarget.focus();
-                if (
-                  typeof snap.uiState.cursorStart === 'number' &&
-                  typeof snap.uiState.cursorEnd === 'number'
-                ) {
-                  focusTarget.setSelectionRange(
-                    snap.uiState.cursorStart,
-                    snap.uiState.cursorEnd
-                  );
-                }
-              } else if (focusTarget instanceof HTMLElement) {
-                focusTarget.focus();
+            window.scrollTo(0, snap.uiState.scrollY || 0);
+            const active = document.activeElement;
+            if (active && active !== document.body && active !== document.documentElement) {
+              return;
+            }
+            const focusTarget = snap.uiState.focusedField
+              ? document.getElementById(snap.uiState.focusedField)
+              : textareaRef.current;
+            if (focusTarget instanceof HTMLTextAreaElement) {
+              focusTarget.focus();
+              if (
+                typeof snap.uiState.cursorStart === 'number' &&
+                typeof snap.uiState.cursorEnd === 'number'
+              ) {
+                focusTarget.setSelectionRange(
+                  snap.uiState.cursorStart,
+                  snap.uiState.cursorEnd
+                );
               }
-            });
+            } else if (focusTarget instanceof HTMLElement) {
+              focusTarget.focus();
+            }
           });
         }
 
@@ -675,27 +720,37 @@ export function AttemptPage() {
         e.preventDefault();
         setShortcutsOpen(true);
       } else if (
-        ['1', '2', '3', '4'].includes(e.key) &&
-        currentQuestion.type === 'MCQ' &&
+        ['1', '2', '3', '4', '5', '6'].includes(e.key) &&
+        (isSingleQuestion(currentQuestion) || isMultiQuestion(currentQuestion)) &&
         currentQuestion.options
       ) {
         const option = currentQuestion.options[Number(e.key) - 1];
         if (option) {
           e.preventDefault();
-          handleAnswerChange(currentQuestion.id, option, true);
+          if (isMultiQuestion(currentQuestion)) {
+            const cur = parseMultiAnswer(answers[currentQuestion.id]);
+            const next = cur.includes(option)
+              ? cur.filter((x) => x !== option)
+              : [...cur, option].sort();
+            handleAnswerChange(currentQuestion.id, JSON.stringify(next), true);
+          } else {
+            handleAnswerChange(currentQuestion.id, option, true);
+          }
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentQuestion, currentIdx, questions.length, viewMode, handleToggleFlag]);
+  }, [currentQuestion, currentIdx, questions.length, viewMode, handleToggleFlag, answers]);
 
   const navItems = useMemo(
     () =>
       questions.map((q) => ({
         id: q.id,
         order: q.order,
-        answered: Boolean(answers[q.id]?.trim()),
+        answered: isMultiQuestion(q)
+          ? parseMultiAnswer(answers[q.id]).length > 0
+          : Boolean(answers[q.id]?.trim()),
         flagged: Boolean(flags[q.id]),
       })),
     [questions, answers, flags]
@@ -708,16 +763,16 @@ export function AttemptPage() {
   if (loading) {
     return (
       <div className="min-h-screen bg-bg">
-        <div className="h-16 border-b border-border bg-surface px-6 flex items-center justify-between">
-          <Skeleton className="h-5 w-48" />
-          <Skeleton className="h-8 w-24 rounded-pill" />
-          <Skeleton className="h-8 w-32 rounded-pill" />
+        <div className="h-14 sm:h-16 border-b border-border bg-surface px-3 sm:px-6 flex items-center justify-between gap-2">
+          <Skeleton className="h-5 w-36 sm:w-48" />
+          <Skeleton className="h-7 sm:h-8 w-20 sm:w-24 rounded-pill" />
+          <Skeleton className="h-7 sm:h-8 w-24 sm:w-32 rounded-pill" />
         </div>
-        <div className="mx-auto max-w-[1200px] px-4 py-8 space-y-6">
-          <Skeleton className="h-14 w-full rounded-[14px]" />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <Skeleton className="h-96 w-full rounded-[14px]" />
-            <Skeleton className="h-96 w-full rounded-[14px]" />
+        <div className="mx-auto max-w-[1200px] px-3 sm:px-4 py-4 sm:py-8 space-y-3 sm:space-y-6">
+          <Skeleton className="h-11 sm:h-14 w-full rounded-[12px] sm:rounded-[14px]" />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-6">
+            <Skeleton className="h-40 sm:h-96 w-full rounded-[12px] sm:rounded-[14px]" />
+            <Skeleton className="h-64 sm:h-96 w-full rounded-[12px] sm:rounded-[14px]" />
           </div>
         </div>
       </div>
@@ -727,10 +782,10 @@ export function AttemptPage() {
   if (error || !attempt) {
     return (
       <div className="min-h-screen bg-bg flex items-center justify-center px-4">
-        <Card className="max-w-md w-full p-8 text-center space-y-4">
-          <AlertTriangle className="h-8 w-8 text-state-error-fg mx-auto" />
+        <Card className="max-w-md w-full p-5 sm:p-8 text-center space-y-3 sm:space-y-4">
+          <AlertTriangle className="h-7 w-7 sm:h-8 sm:w-8 text-state-error-fg mx-auto" />
           <h1 className="type-h3 text-text">Unable to open assessment</h1>
-          <p className="text-[14px] text-text-2">{error || 'Attempt missing.'}</p>
+          <p className="text-[13px] sm:text-[14px] text-text-2">{error || 'Attempt missing.'}</p>
           <Button variant="secondary" onClick={() => navigate('/home')}>
             Back to home
           </Button>
@@ -745,20 +800,43 @@ export function AttemptPage() {
     isPaged: boolean
   ) => {
     const selectedAnswer = answers[q.id] ?? '';
-    const isAnswered = Boolean(selectedAnswer.trim());
+    const multiSelected = isMultiQuestion(q) ? parseMultiAnswer(selectedAnswer) : [];
+    const isChoice = (isSingleQuestion(q) || isMultiQuestion(q)) && Boolean(q.options);
+    const isAnswered = isMultiQuestion(q)
+      ? multiSelected.length > 0
+      : Boolean(selectedAnswer.trim());
+
+    const intInvalid =
+      q.type === 'INTEGER' &&
+      selectedAnswer.trim() !== '' &&
+      !/^-?\d+$/.test(selectedAnswer.trim());
+
+    const wordCount = q.type === 'SHORT_TEXT' ? countWords(selectedAnswer) : 0;
+    const minW = q.minWords ?? null;
+    const maxW = q.maxWords ?? null;
+    const underMinWords =
+      q.type === 'SHORT_TEXT' &&
+      isAnswered &&
+      minW !== null &&
+      wordCount < minW;
+    const overMaxWords =
+      q.type === 'SHORT_TEXT' &&
+      isAnswered &&
+      maxW !== null &&
+      wordCount > maxW;
 
     return (
       <div
         className={cn(
           'flex-1 rounded-[12px] border bg-surface overflow-hidden flex flex-col',
-          isPaged && 'shadow-sm rounded-[14px]',
+          isPaged && 'shadow-sm sm:rounded-[14px]',
           isAnswered ? 'border-state-saved-fg/65' : 'border-border'
         )}
       >
         {/* Status header strip */}
         <div
           className={cn(
-            'px-5 sm:px-6 py-3 flex items-center justify-between text-[14px] font-medium',
+            'px-3.5 sm:px-6 py-2 sm:py-3 flex items-center justify-between text-[12px] sm:text-[14px] font-medium',
             isAnswered
               ? 'bg-state-saved-bg text-state-saved-fg'
               : 'bg-surface-2 text-text-2'
@@ -767,71 +845,91 @@ export function AttemptPage() {
           <span>
             {isAnswered
               ? 'Answer saved'
-              : q.type === 'MCQ'
-                ? 'Choose an option'
-                : 'Write your response'}
+              : isMultiQuestion(q)
+                ? 'Select all matching options'
+                : isChoice
+                  ? 'Choose an option'
+                  : q.type === 'INTEGER'
+                    ? 'Enter a whole number'
+                    : 'Write your response'}
           </span>
-          <span className="tabular-nums text-[13px]">
+          <span className="tabular-nums text-[11px] sm:text-[13px]">
             {isAnswered ? 'Saved' : 'Not answered'}
           </span>
         </div>
 
         {/* Body */}
-        <div className={cn('flex-1 space-y-4', isPaged ? 'p-6' : 'p-5')}>
-          <div className="flex items-center gap-4">
-            <span className="text-[14px] font-semibold text-text shrink-0">
-              {q.type === 'MCQ' ? 'Options' : 'Your response'}
+        <div className={cn('flex-1 space-y-2.5 sm:space-y-4', isPaged ? 'p-3.5 sm:p-6' : 'p-3.5 sm:p-5')}>
+          <div className="flex items-center gap-2.5 sm:gap-4">
+            <span className="text-[12px] sm:text-[14px] font-semibold text-text shrink-0">
+              {isMultiQuestion(q)
+                ? 'Options (multiple choice)'
+                : isChoice
+                  ? 'Options'
+                  : q.type === 'INTEGER'
+                    ? 'Numerical answer'
+                    : 'Your response'}
             </span>
             <div className="h-px flex-1 bg-border" />
           </div>
 
-          {q.type === 'MCQ' && q.options ? (
+          {isChoice && q.options ? (
             <div
-              role="radiogroup"
+              role={isMultiQuestion(q) ? 'group' : 'radiogroup'}
               aria-label={`Question ${q.order} choices`}
-              className="space-y-3"
+              className="space-y-2 sm:space-y-3"
             >
               {q.options.map((opt, oIdx) => {
-                const checked = selectedAnswer === opt;
+                const isMulti = isMultiQuestion(q);
+                const checked = isMulti
+                  ? multiSelected.includes(opt)
+                  : selectedAnswer === opt;
                 const letter = OPTION_LETTERS[oIdx] ?? String(oIdx + 1);
                 return (
                   <button
                     key={opt}
                     id={`mcq-opt-${q.id}-${oIdx}`}
                     type="button"
-                    role="radio"
+                    role={isMulti ? 'checkbox' : 'radio'}
                     aria-checked={checked}
                     onClick={() => {
                       if (!isPaged) setCurrentIdx(qIdx);
-                      handleAnswerChange(q.id, opt, true);
+                      if (isMulti) {
+                        const next = checked
+                          ? multiSelected.filter((x) => x !== opt)
+                          : [...multiSelected, opt].sort();
+                        handleAnswerChange(q.id, JSON.stringify(next), true);
+                      } else {
+                        handleAnswerChange(q.id, opt, true);
+                      }
                     }}
                     className={cn(
-                      'relative w-full min-h-[52px] flex items-center justify-between gap-3 px-4 py-3 rounded-[10px] border text-left transition-colors cursor-pointer',
+                      'relative w-full min-h-[44px] sm:min-h-[52px] flex items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-4 py-2 sm:py-3 rounded-[10px] border text-left transition-colors cursor-pointer',
                       checked
                         ? 'border-state-saved-fg bg-state-saved-bg/45 text-text'
                         : 'border-border bg-surface text-text hover:border-border-strong hover:bg-surface-2'
                     )}
                   >
-                    <span className="flex items-center gap-3.5 min-w-0">
+                    <span className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
                       <span
                         aria-hidden="true"
                         className={cn(
-                          'h-5 w-5 shrink-0 rounded-[5px] border flex items-center justify-center',
+                          'h-4 w-4 sm:h-5 sm:w-5 shrink-0 rounded-[5px] border flex items-center justify-center',
                           checked
                             ? 'border-text bg-text text-surface'
                             : 'border-border-strong bg-surface'
                         )}
                       >
-                        {checked && <Check className="h-3.5 w-3.5" strokeWidth={2.5} />}
+                        {checked && <Check className="h-3 w-3 sm:h-3.5 sm:w-3.5" strokeWidth={2.5} />}
                       </span>
-                      <span className="text-[15px] leading-[22px] font-normal">
-                        <span className="font-medium mr-2">{letter}.</span>
+                      <span className="text-[14px] sm:text-[15px] leading-[20px] sm:leading-[22px] font-normal">
+                        <span className="font-medium mr-1.5 sm:mr-2">{letter}.</span>
                         {opt}
                       </span>
                     </span>
 
                     {checked ? (
-                      <span className="shrink-0 rounded-[6px] bg-state-saved-fg px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                      <span className="shrink-0 rounded-[6px] bg-state-saved-fg px-2 sm:px-2.5 py-0.5 text-[11px] font-semibold text-white">
                         Selected
                       </span>
                     ) : (
@@ -843,6 +941,38 @@ export function AttemptPage() {
                 );
               })}
             </div>
+          ) : q.type === 'INTEGER' ? (
+            <div className="space-y-2">
+              <label
+                htmlFor={`integer-answer-${q.id}`}
+                className="block text-[12px] sm:text-[13px] text-text-2"
+              >
+                Enter an integer value (e.g. 30, -5, 0)
+              </label>
+              <Input
+                id={`integer-answer-${q.id}`}
+                type="text"
+                inputMode="numeric"
+                placeholder="Enter whole number…"
+                value={selectedAnswer}
+                onFocus={() => {
+                  if (!isPaged) setCurrentIdx(qIdx);
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  handleAnswerChange(q.id, val, false);
+                }}
+                onBlur={() => {
+                  void flushPendingDebounces();
+                  saveContextSnapshot(undefined, true);
+                }}
+              />
+              {intInvalid && (
+                <p className="text-[12px] text-state-error-fg" role="alert">
+                  Please enter a valid whole integer (digits with optional leading minus).
+                </p>
+              )}
+            </div>
           ) : (
             <div className="space-y-2">
               <label htmlFor={`short-answer-${q.id}`} className="sr-only">
@@ -851,7 +981,8 @@ export function AttemptPage() {
               <Textarea
                 ref={isPaged ? textareaRef : undefined}
                 id={`short-answer-${q.id}`}
-                rows={isPaged ? 8 : 4}
+                rows={isPaged ? 5 : 3}
+                className={isPaged ? 'min-h-[108px] sm:min-h-[190px]' : 'min-h-[84px] sm:min-h-[110px]'}
                 placeholder="Write your answer clearly..."
                 value={selectedAnswer}
                 onFocus={() => {
@@ -862,9 +993,32 @@ export function AttemptPage() {
                 }
                 onBlur={() => {
                   void flushPendingDebounces();
-                  saveContextSnapshot(qIdx);
+                  saveContextSnapshot(undefined, true);
                 }}
               />
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 text-[12px] tabular-nums"
+                data-testid={`word-counter-${q.id}`}
+              >
+                <span
+                  className={cn(
+                    underMinWords || overMaxWords
+                      ? 'text-state-offline-fg font-medium'
+                      : 'text-text-3'
+                  )}
+                >
+                  {wordCount} {wordCount === 1 ? 'word' : 'words'}
+                  {underMinWords ? ` (needs at least ${minW})` : ''}
+                  {overMaxWords ? ` (exceeds max ${maxW})` : ''}
+                </span>
+                {(minW !== null || maxW !== null) && (
+                  <span className="text-text-3">
+                    {minW !== null ? `Min: ${minW}` : ''}
+                    {minW !== null && maxW !== null ? ' · ' : ''}
+                    {maxW !== null ? `Max: ${maxW}` : ''}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -879,27 +1033,31 @@ export function AttemptPage() {
       <div
         key={q.id}
         id={`question-card-${qIdx}`}
-        className="grid grid-cols-1 lg:grid-cols-[1fr_14px_1fr] gap-4 lg:gap-0 items-stretch"
+        className="grid grid-cols-1 lg:grid-cols-[1fr_14px_1fr] gap-2.5 sm:gap-4 lg:gap-0 items-stretch"
       >
         {/* Left Question Card */}
-        <div className="rounded-[14px] border border-border bg-surface p-6 shadow-sm flex flex-col justify-between min-h-[380px] lg:min-h-[420px]">
-          <div>
-            <div className="flex items-center gap-4">
-              <span className="text-[14px] font-semibold text-text tabular-nums shrink-0">
+        <div className="rounded-[12px] sm:rounded-[14px] border border-border bg-surface p-4 sm:p-6 shadow-sm flex flex-col justify-between min-h-0 lg:min-h-[420px]">
+          <div className="space-y-2.5 sm:space-y-4">
+            <div className="flex items-center gap-2.5 sm:gap-4">
+              <span className="text-[12px] sm:text-[14px] font-semibold text-text tabular-nums shrink-0">
                 Question {q.order} / {questions.length}
               </span>
               <div className="h-px flex-1 bg-border" />
-              <span className="text-[14px] font-medium text-text tabular-nums shrink-0">
+              <span className="text-[12px] sm:text-[14px] font-medium text-text tabular-nums shrink-0">
                 • {q.marks} {q.marks === 1 ? 'mark' : 'marks'}
               </span>
             </div>
 
-            <h2 className="mt-6 text-[17px] leading-[28px] font-normal text-text">
+            <h2 className="text-[15px] sm:text-[17px] leading-[22px] sm:leading-[28px] font-normal text-text">
               {q.prompt}
             </h2>
+
+            {q.imageId && (
+              <DiagramImage imageId={q.imageId} alt={q.imageAlt} />
+            )}
           </div>
 
-          <div className="mt-8 pt-4 border-t border-border/70 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-4 sm:mt-8 pt-2.5 sm:pt-4 border-t border-border/70 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2">
               <Button
                 variant="ghost"
@@ -909,7 +1067,7 @@ export function AttemptPage() {
               >
                 <Flag
                   className={cn(
-                    'h-4 w-4',
+                    'h-3.5 w-3.5 sm:h-4 sm:w-4',
                     isFlagged && 'text-state-offline-fg fill-state-offline-fg'
                   )}
                   strokeWidth={1.75}
@@ -921,8 +1079,8 @@ export function AttemptPage() {
               )}
             </div>
 
-            <div className="flex items-center gap-2 text-[13px] text-text-3">
-              <span className="hidden sm:inline-flex items-center gap-1.5">
+            <div className="hidden sm:flex items-center gap-2 text-[13px] text-text-3">
+              <span className="inline-flex items-center gap-1.5">
                 Use arrows
                 <kbd className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-surface-2 font-mono text-[12px] text-text-2">
                   ←
@@ -951,16 +1109,16 @@ export function AttemptPage() {
         </div>
 
         {/* Right Options/Response + Paged Bottom Action Card */}
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2.5 sm:gap-3">
           {renderAnswerPanel(q, qIdx, true)}
 
           {/* Separate Bottom Navigation Card in Paged View */}
-          <div className="rounded-[14px] border border-border bg-surface p-3 shadow-sm grid grid-cols-2 gap-3">
+          <div className="rounded-[12px] sm:rounded-[14px] border border-border bg-surface p-2 sm:p-3 shadow-sm grid grid-cols-2 gap-2 sm:gap-3">
             <Button
               variant="secondary"
               disabled={currentIdx === 0}
               onClick={() => selectQuestion(currentIdx - 1)}
-              className="h-11"
+              className="h-10 sm:h-11"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
               <span>Previous</span>
@@ -970,7 +1128,7 @@ export function AttemptPage() {
               <Button
                 variant="secondary"
                 onClick={() => selectQuestion(currentIdx + 1)}
-                className="h-11"
+                className="h-10 sm:h-11"
               >
                 <span>Next</span>
                 <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
@@ -978,7 +1136,7 @@ export function AttemptPage() {
             ) : (
               <Button
                 onClick={enterReviewMode}
-                className="h-11"
+                className="h-10 sm:h-11"
                 data-testid="review-submit-btn"
               >
                 <span>Review & submit</span>
@@ -999,14 +1157,14 @@ export function AttemptPage() {
         key={q.id}
         id={`question-card-${qIdx}`}
         onClick={() => setCurrentIdx(qIdx)}
-        className="rounded-[14px] border border-border bg-surface p-6 shadow-sm space-y-5 scroll-mt-20"
+        className="rounded-[12px] sm:rounded-[14px] border border-border bg-surface p-3.5 sm:p-6 shadow-sm space-y-3 sm:space-y-5 scroll-mt-16 sm:scroll-mt-20"
       >
-        <div className="flex items-center gap-4">
-          <span className="text-[14px] font-semibold text-text tabular-nums shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-4">
+          <span className="text-[12px] sm:text-[14px] font-semibold text-text tabular-nums shrink-0">
             Question {q.order} / {questions.length}
           </span>
           <div className="h-px flex-1 bg-border" />
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={(e) => {
@@ -1016,7 +1174,7 @@ export function AttemptPage() {
               data-testid={`flag-question-btn-${q.order}`}
               aria-label={isFlagged ? `Unflag Question ${q.order}` : `Flag Question ${q.order}`}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-pill px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer',
+                'inline-flex items-center gap-1 sm:gap-1.5 rounded-pill px-2 sm:px-2.5 py-0.5 sm:py-1 text-[11px] sm:text-[12px] font-medium transition-colors cursor-pointer',
                 isFlagged
                   ? 'bg-state-offline-bg text-state-offline-fg'
                   : 'text-text-3 hover:bg-surface-2 hover:text-text'
@@ -1024,22 +1182,26 @@ export function AttemptPage() {
             >
               <Flag
                 className={cn(
-                  'h-3.5 w-3.5',
+                  'h-3 w-3 sm:h-3.5 sm:w-3.5',
                   isFlagged && 'fill-state-offline-fg'
                 )}
                 strokeWidth={1.75}
               />
               <span>{isFlagged ? 'Flagged' : 'Flag'}</span>
             </button>
-            <span className="text-[14px] font-medium text-text tabular-nums">
+            <span className="text-[12px] sm:text-[14px] font-medium text-text tabular-nums">
               • {q.marks} {q.marks === 1 ? 'mark' : 'marks'}
             </span>
           </div>
         </div>
 
-        <h2 className="text-[16px] leading-[26px] font-normal text-text">
+        <h2 className="text-[15px] sm:text-[16px] leading-[22px] sm:leading-[26px] font-normal text-text">
           {q.prompt}
         </h2>
+
+        {q.imageId && (
+          <DiagramImage imageId={q.imageId} alt={q.imageAlt} />
+        )}
 
         {renderAnswerPanel(q, qIdx, false)}
       </div>
@@ -1050,9 +1212,9 @@ export function AttemptPage() {
     <div className="min-h-screen bg-bg flex flex-col">
       {/* Exam Mode Header */}
       <header className="sticky top-0 z-30 border-b border-border bg-surface">
-        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 sm:h-16 max-w-[1200px] items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[15px] font-semibold text-text">
+            <h1 className="truncate text-[13px] sm:text-[15px] font-semibold text-text">
               {attempt.test.title}
             </h1>
           </div>
@@ -1064,8 +1226,18 @@ export function AttemptPage() {
             />
           </div>
 
-          <div className="flex flex-1 items-center justify-end gap-2">
+          <div className="flex shrink-0 sm:flex-1 items-center justify-end gap-1.5 sm:gap-2">
             <StatePill />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="hidden md:inline-flex"
+              onClick={() => setInstructionsOpen(true)}
+              data-testid="instructions-btn"
+            >
+              <BookOpen className="h-4 w-4" strokeWidth={1.75} />
+              <span>Instructions</span>
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -1077,7 +1249,7 @@ export function AttemptPage() {
             <Button
               variant="secondary"
               size="sm"
-              className="sm:hidden"
+              className="sm:hidden h-8 w-8 px-0"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open question navigator"
             >
@@ -1090,9 +1262,9 @@ export function AttemptPage() {
           <div
             role="status"
             data-testid="offline-attempt-banner"
-            className="border-t border-state-offline-fg/20 bg-state-offline-bg px-4 py-2 text-center text-[13px] font-medium text-state-offline-fg flex items-center justify-center gap-2"
+            className="border-t border-state-offline-fg/20 bg-state-offline-bg px-3 sm:px-4 py-1.5 sm:py-2 text-center text-[12px] sm:text-[13px] font-medium text-state-offline-fg flex items-center justify-center gap-1.5 sm:gap-2"
           >
-            <CloudOff className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <CloudOff className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" strokeWidth={1.75} />
             <span>
               {offlineBudgetExhausted
                 ? 'Offline allowance used. New answers will be flagged for review.'
@@ -1104,25 +1276,25 @@ export function AttemptPage() {
 
       <main
         id="main-content"
-        className="mx-auto flex-1 w-full max-w-[1200px] px-4 sm:px-6 py-6 space-y-5 pb-14"
+        className="mx-auto flex-1 w-full max-w-[1200px] px-3 sm:px-6 py-3.5 sm:py-6 space-y-3 sm:space-y-5 pb-8 sm:pb-14"
       >
         {viewMode === 'review' ? (
-          <Card className="mx-auto max-w-[720px] p-6 sm:p-8 space-y-6">
-            <div className="space-y-2">
+          <Card className="mx-auto max-w-[720px] p-4 sm:p-8 space-y-4 sm:space-y-6">
+            <div className="space-y-1 sm:space-y-2">
               <h2 className="type-h2 text-text">Review and submit</h2>
-              <p className="text-[15px] text-text-2 tabular-nums">
+              <p className="text-[13px] sm:text-[15px] text-text-2 tabular-nums">
                 {unansweredCount} unanswered · {flaggedCount} flagged
               </p>
             </div>
 
-            <div className="grid grid-cols-5 sm:grid-cols-8 gap-2">
+            <div className="grid grid-cols-5 sm:grid-cols-8 gap-1.5 sm:gap-2">
               {navItems.map((item, idx) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => selectQuestion(idx)}
                   className={cn(
-                    'relative h-12 rounded-control border font-mono text-[14px] font-medium flex items-center justify-center cursor-pointer',
+                    'relative h-10 sm:h-12 rounded-control border font-mono text-[13px] sm:text-[14px] font-medium flex items-center justify-center cursor-pointer',
                     item.answered
                       ? 'border-state-saved-fg/30 bg-state-saved-bg text-state-saved-fg'
                       : 'border-border bg-surface-2 text-text-2'
@@ -1136,7 +1308,7 @@ export function AttemptPage() {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-border">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pt-3 sm:pt-4 border-t border-border">
               <Button
                 variant="secondary"
                 onClick={() => {
@@ -1171,11 +1343,11 @@ export function AttemptPage() {
             {viewStyle === 'paged' && currentQuestion ? (
               renderPagedQuestion(currentQuestion, currentIdx)
             ) : (
-              <div className="space-y-5" data-testid="list-view-container">
+              <div className="space-y-3.5 sm:space-y-5" data-testid="list-view-container">
                 {questions.map((q, idx) => renderListQuestion(q, idx))}
 
-                <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
-                  <span className="text-[14px] text-text-2 tabular-nums">
+                <Card className="p-3.5 sm:p-5 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+                  <span className="text-[13px] sm:text-[14px] text-text-2 tabular-nums">
                     {questions.length - unansweredCount} of {questions.length}{' '}
                     answered · {flaggedCount} flagged
                   </span>
@@ -1196,14 +1368,14 @@ export function AttemptPage() {
 
       {/* Mobile Navigator Bottom Sheet */}
       <Dialog open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-        <SheetContent side="bottom" className="p-6">
+        <SheetContent side="bottom" className="p-4 sm:p-6">
           <QuestionNavigator
             questions={navItems}
             currentIndex={currentIdx}
             onSelect={selectQuestion}
           />
           <Button
-            className="mt-5 w-full"
+            className="mt-4 sm:mt-5 w-full"
             onClick={() => {
               setMobileNavOpen(false);
               enterReviewMode();
@@ -1212,6 +1384,29 @@ export function AttemptPage() {
             Review & submit
           </Button>
         </SheetContent>
+      </Dialog>
+
+      {/* Instructions Dialog */}
+      <Dialog open={instructionsOpen} onOpenChange={setInstructionsOpen}>
+        <DialogContent>
+          <DialogTitle>Assessment instructions</DialogTitle>
+          <DialogDescription>
+            {attempt.test.title} · {questions.length} questions ·{' '}
+            {attempt.test.totalMarks ?? questions.reduce((s, q) => s + q.marks, 0)} marks
+            {attempt.test.passingPercent ? ` · Pass threshold ${attempt.test.passingPercent}%` : ''}
+          </DialogDescription>
+          <div className="mt-4 space-y-3 text-[14px] text-text-2">
+            <p>
+              {attempt.test.instructions ||
+                'Answer all questions carefully. Progress auto-saves locally and syncs across devices.'}
+            </p>
+            <ul className="list-disc pl-5 space-y-1 text-[13px]">
+              <li>Offline allowance: {Math.round(offlineBudgetSec / 60)} minutes.</li>
+              <li>Server-authoritative timer continues running regardless of device clock.</li>
+              <li>Multiple-choice questions require selecting all matching options.</li>
+            </ul>
+          </div>
+        </DialogContent>
       </Dialog>
 
       {/* Keyboard Shortcuts Dialog */}
@@ -1226,7 +1421,9 @@ export function AttemptPage() {
             <ShortcutRow keys="← / →" label="Previous / Next question" />
             <ShortcutRow keys="F" label="Flag or unflag question" />
             <ShortcutRow keys="N" label="Toggle question navigator" />
-            <ShortcutRow keys="Ctrl + ." label="Toggle State Inspector" />
+            {isInspectorEnabled() && (
+              <ShortcutRow keys="Ctrl + ." label="Toggle State Inspector" />
+            )}
           </div>
         </DialogContent>
       </Dialog>

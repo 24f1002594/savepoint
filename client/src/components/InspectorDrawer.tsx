@@ -5,6 +5,7 @@ import {
   useEngineStore,
   type PillSyncState,
 } from '@/engine/store/useEngineStore';
+import { isInspectorEnabled, isQaToolsEnabled } from '@/lib/debugFlags';
 import { formatDuration, formatRelativeTime } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Dialog, DialogTitle, SheetContent } from './ui/overlays';
@@ -44,6 +45,7 @@ export function InspectorDrawer() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === '.') {
+        if (!isInspectorEnabled()) return;
         e.preventDefault();
         setInspectorOpen(!inspectorOpen);
       }
@@ -51,6 +53,12 @@ export function InspectorDrawer() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [inspectorOpen, setInspectorOpen]);
+
+  if (!isInspectorEnabled()) {
+    return null;
+  }
+
+  const qaToolsEnabled = isQaToolsEnabled();
 
   const remainingOfflineSec = Math.max(
     0,
@@ -180,40 +188,42 @@ export function InspectorDrawer() {
             </div>
           </section>
 
-          <section className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h4 className="text-[11px] uppercase tracking-wider text-text-3">
-                Force State Pill (QA)
-              </h4>
-              {forcedPillState && (
-                <button
-                  type="button"
-                  onClick={() => setForcedPillState(null)}
-                  className="text-[11px] text-accent underline cursor-pointer"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {PILL_STATES.map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() =>
-                    setForcedPillState(forcedPillState === st ? null : st)
-                  }
-                  className={`px-2 py-1 rounded border text-[11px] cursor-pointer ${
-                    forcedPillState === st
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-border bg-surface text-text-2 hover:border-border-strong'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
-          </section>
+          {qaToolsEnabled && (
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[11px] uppercase tracking-wider text-text-3">
+                  Force State Pill (QA)
+                </h4>
+                {forcedPillState && (
+                  <button
+                    type="button"
+                    onClick={() => setForcedPillState(null)}
+                    className="text-[11px] text-accent underline cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {PILL_STATES.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() =>
+                      setForcedPillState(forcedPillState === st ? null : st)
+                    }
+                    className={`px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                      forcedPillState === st
+                        ? 'border-accent bg-accent-soft text-accent'
+                        : 'border-border bg-surface text-text-2 hover:border-border-strong'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       </SheetContent>
     </Dialog>

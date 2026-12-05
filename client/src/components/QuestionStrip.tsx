@@ -36,19 +36,19 @@ export function QuestionStrip({
   };
 
   return (
-    <div className="rounded-[14px] border border-border bg-surface px-2.5 py-2 shadow-sm flex items-center gap-2">
+    <div className="rounded-[12px] sm:rounded-[14px] border border-border bg-surface px-2 sm:px-2.5 py-1.5 sm:py-2 shadow-sm flex items-center gap-1.5 sm:gap-2">
       <button
         type="button"
         onClick={() => scrollTrack(-1)}
         aria-label="Scroll questions left"
-        className="h-9 w-9 shrink-0 rounded-control flex items-center justify-center text-text-2 hover:bg-surface-2 hover:text-text cursor-pointer"
+        className="hidden sm:flex h-9 w-9 shrink-0 rounded-control items-center justify-center text-text-2 hover:bg-surface-2 hover:text-text cursor-pointer"
       >
         <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
       </button>
 
       <div
         ref={scrollRef}
-        className="flex-1 flex items-center gap-2.5 overflow-x-auto py-1 px-1 no-scrollbar"
+        className="flex-1 flex items-center gap-2 sm:gap-2.5 overflow-x-auto py-0.5 sm:py-1 px-1 no-scrollbar"
         role="navigation"
         aria-label="Question navigator"
       >
@@ -71,11 +71,11 @@ export function QuestionStrip({
               aria-current={isCurrent ? 'step' : undefined}
               onClick={() => onSelectQuestion(idx)}
               className={cn(
-                'relative h-9 w-9 shrink-0 rounded-full text-[13px] font-medium tabular-nums flex items-center justify-center transition-colors cursor-pointer',
+                'relative h-7 w-7 sm:h-9 sm:w-9 shrink-0 rounded-full text-[12px] sm:text-[13px] font-medium tabular-nums flex items-center justify-center transition-colors cursor-pointer',
                 isCurrent && q.answered
-                  ? 'bg-state-saved-fg text-white ring-2 ring-state-saved-fg ring-offset-2 ring-offset-surface'
+                  ? 'bg-state-saved-fg text-white ring-2 ring-state-saved-fg ring-offset-1 sm:ring-offset-2 ring-offset-surface'
                   : isCurrent
-                    ? 'bg-accent text-white ring-2 ring-accent ring-offset-2 ring-offset-surface'
+                    ? 'bg-accent text-white ring-2 ring-accent ring-offset-1 sm:ring-offset-2 ring-offset-surface'
                     : q.answered
                       ? 'bg-state-saved-bg text-state-saved-fg border border-state-saved-fg/25 hover:border-state-saved-fg/50'
                       : 'bg-surface-2 text-text-2 border border-border hover:border-border-strong hover:text-text'
@@ -85,17 +85,17 @@ export function QuestionStrip({
               {q.answered && (
                 <span
                   aria-hidden="true"
-                  className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-state-saved-fg text-white border border-surface"
+                  className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 sm:h-4 sm:w-4 items-center justify-center rounded-full bg-state-saved-fg text-white border border-surface"
                 >
-                  <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                  <Check className="h-2 w-2 sm:h-2.5 sm:w-2.5" strokeWidth={2.5} />
                 </span>
               )}
               {q.flagged && (
                 <span
                   aria-hidden="true"
-                  className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-state-offline-fg text-white border border-surface"
+                  className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 sm:h-4 sm:w-4 items-center justify-center rounded-full bg-state-offline-fg text-white border border-surface"
                 >
-                  <Flag className="h-2.5 w-2.5 fill-white" strokeWidth={2} />
+                  <Flag className="h-2 w-2 sm:h-2.5 sm:w-2.5 fill-white" strokeWidth={2} />
                 </span>
               )}
             </button>
@@ -107,7 +107,7 @@ export function QuestionStrip({
         type="button"
         onClick={() => scrollTrack(1)}
         aria-label="Scroll questions right"
-        className="h-9 w-9 shrink-0 rounded-control flex items-center justify-center text-text-2 hover:bg-surface-2 hover:text-text cursor-pointer"
+        className="hidden sm:flex h-9 w-9 shrink-0 rounded-control items-center justify-center text-text-2 hover:bg-surface-2 hover:text-text cursor-pointer"
       >
         <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
       </button>
@@ -116,7 +116,7 @@ export function QuestionStrip({
       <div
         role="group"
         aria-label="Question layout view"
-        className="shrink-0 inline-flex items-center rounded-[10px] border border-border bg-surface-2 p-0.5"
+        className="shrink-0 inline-flex items-center rounded-[8px] sm:rounded-[10px] border border-border bg-surface-2 p-0.5"
       >
         <button
           type="button"
@@ -126,13 +126,13 @@ export function QuestionStrip({
           data-testid="view-toggle-paged"
           onClick={() => onChangeViewStyle('paged')}
           className={cn(
-            'h-8 w-8 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer',
+            'h-7 w-7 sm:h-8 sm:w-8 rounded-[6px] sm:rounded-[8px] flex items-center justify-center transition-colors cursor-pointer',
             viewStyle === 'paged'
               ? 'bg-surface text-text shadow-sm'
               : 'text-text-3 hover:text-text'
           )}
         >
-          <Columns2 className="h-4 w-4" strokeWidth={1.75} />
+          <Columns2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={1.75} />
         </button>
         <button
           type="button"
@@ -142,13 +142,13 @@ export function QuestionStrip({
           data-testid="view-toggle-list"
           onClick={() => onChangeViewStyle('list')}
           className={cn(
-            'h-8 w-8 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer',
+            'h-7 w-7 sm:h-8 sm:w-8 rounded-[6px] sm:rounded-[8px] flex items-center justify-center transition-colors cursor-pointer',
             viewStyle === 'list'
               ? 'bg-surface text-text shadow-sm'
               : 'text-text-3 hover:text-text'
           )}
         >
-          <LayoutList className="h-4 w-4" strokeWidth={1.75} />
+          <LayoutList className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={1.75} />
         </button>
       </div>
     </div>

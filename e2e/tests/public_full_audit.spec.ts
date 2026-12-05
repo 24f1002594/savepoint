@@ -9,6 +9,9 @@ test.describe('Public Deployment Full Hackathon Audit', () => {
 
     // 1. Recruiter uses 4-step Test Builder to create & publish a short-window test
     const recCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await recCtx.addInitScript(() => {
+      window.localStorage.setItem('savepoint-inspector', '1');
+    });
     const recPage = await recCtx.newPage();
     recPage.on('console', (m) => {
       if (m.type() === 'error') consoleErrors.push(m.text());
@@ -36,6 +39,14 @@ test.describe('Public Deployment Full Hackathon Audit', () => {
       .getByPlaceholder(/Briefly describe what this assessment evaluates/i)
       .fill('End-to-end public deployment verification test.');
     await recPage.getByRole('button', { name: 'Next' }).click();
+    for (let i = 0; i < 14; i++) {
+      await recPage.getByTestId('add-question-btn').click();
+      await recPage
+        .getByTestId(`builder-question-${i + 1}`)
+        .locator('textarea')
+        .first()
+        .fill(`Audit verification question ${i + 2}`);
+    }
     await recPage.getByRole('button', { name: 'Next' }).click();
     await recPage.getByRole('button', { name: 'Next' }).click();
     await recPage.getByRole('button', { name: /Publish assessment/i }).click();
@@ -95,21 +106,20 @@ test.describe('Public Deployment Full Hackathon Audit', () => {
         title: `Expiry Audit ${Date.now()}`,
         roleTag: 'Systems',
         description: 'Short window deadline test',
-        durationSec: 60,
+        durationSec: 1800,
         windowStart: new Date(Date.now() - 5000).toISOString(),
         windowEnd: new Date(Date.now() + 2500).toISOString(),
         offlineBudgetSec: 60,
         graceSec: 0,
         publish: true,
-        questions: [
-          {
-            type: 'MCQ',
-            prompt: '1 + 1 = ?',
-            options: ['1', '2'],
-            correctOption: '2',
-            marks: 2,
-          },
-        ],
+        questions: Array.from({ length: 15 }, (_, idx) => ({
+          type: 'SINGLE_CHOICE',
+          difficulty: 'EASY',
+          prompt: `Window expiry check Q${idx + 1}: 1 + 1 = ?`,
+          options: ['1', '2', '3', '4'],
+          correctOption: '2',
+          marks: 2,
+        })),
       },
     });
     expect(shortTestRes.status()).toBe(201);

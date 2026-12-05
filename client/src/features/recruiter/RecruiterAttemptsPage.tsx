@@ -68,11 +68,11 @@ export function RecruiterAttemptsPage() {
 
   return (
     <RecruiterShell>
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="space-y-4 sm:space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div>
             <h1 className="type-h2 text-text">Candidate Attempts</h1>
-            <p className="text-[14px] text-text-2">
+            <p className="text-[13px] sm:text-[14px] text-text-2">
               Inspect scores, offline durations, device takeovers, and flagged answers.
             </p>
           </div>
@@ -82,8 +82,8 @@ export function RecruiterAttemptsPage() {
           </Button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[240px] max-w-sm">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <div className="relative flex-1 min-w-0 w-full sm:min-w-[240px] sm:max-w-sm">
             <Search className="h-4 w-4 text-text-3 absolute left-3 top-1/2 -translate-y-1/2" />
             <Input
               className="pl-9"
@@ -95,7 +95,7 @@ export function RecruiterAttemptsPage() {
           <button
             type="button"
             onClick={() => setFlaggedOnly((f) => !f)}
-            className={`h-10 rounded-control border px-3.5 text-[13px] font-medium cursor-pointer ${
+            className={`h-9 sm:h-10 rounded-control border px-3 sm:px-3.5 text-[12px] sm:text-[13px] font-medium cursor-pointer ${
               flaggedOnly
                 ? 'border-accent bg-accent-soft text-accent'
                 : 'border-border bg-surface text-text-2'

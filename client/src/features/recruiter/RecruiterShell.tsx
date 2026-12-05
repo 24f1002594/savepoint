@@ -17,6 +17,7 @@ import { apiFetch } from '@/engine/api';
 import { idbClearUserCache } from '@/engine/store/idb';
 import { useEngineStore } from '@/engine/store/useEngineStore';
 import { disconnectSocket } from '@/engine/sync/socketClient';
+import { isInspectorEnabled } from '@/lib/debugFlags';
 import { cn, getTheme, setTheme } from '@/lib/utils';
 import { StatePill } from '@/components/StatePill';
 import {
@@ -31,6 +32,7 @@ export function RecruiterShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const { user, setAuth, inspectorOpen, setInspectorOpen, pendingConflictsCount } =
     useEngineStore();
+  const inspectorEnabled = isInspectorEnabled();
   const [collapsed, setCollapsed] = useState(false);
   const [theme, setLocalTheme] = useState<'light' | 'dark'>(() => getTheme());
 
@@ -120,12 +122,12 @@ export function RecruiterShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 h-14 border-b border-border bg-bg/85 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 md:hidden">
-            <span className="flex h-7 w-7 items-center justify-center rounded-control bg-accent text-white">
+        <header className="sticky top-0 z-30 h-14 border-b border-border bg-bg/85 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 md:hidden min-w-0">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-accent text-white">
               <Bookmark className="h-3.5 w-3.5" strokeWidth={2} />
             </span>
-            <nav className="flex items-center gap-2 text-[14px]">
+            <nav className="flex items-center gap-2 text-[13px] sm:text-[14px]">
               <NavLink
                 to="/recruiter/tests"
                 className={({ isActive }) =>
@@ -149,7 +151,7 @@ export function RecruiterShell({ children }: { children: ReactNode }) {
             Recruiter Workspace
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <StatePill />
             <button
               type="button"
@@ -183,10 +185,12 @@ export function RecruiterShell({ children }: { children: ReactNode }) {
                   </div>
                 </div>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => setInspectorOpen(!inspectorOpen)}>
-                  <SlidersHorizontal className="h-4 w-4 text-text-2" strokeWidth={1.75} />
-                  <span>{inspectorOpen ? 'Hide' : 'Show'} State Inspector</span>
-                </DropdownMenuItem>
+                {inspectorEnabled && (
+                  <DropdownMenuItem onClick={() => setInspectorOpen(!inspectorOpen)}>
+                    <SlidersHorizontal className="h-4 w-4 text-text-2" strokeWidth={1.75} />
+                    <span>{inspectorOpen ? 'Hide' : 'Show'} State Inspector</span>
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onClick={() => navigate('/conflicts')}>
                   <ShieldAlert className="h-4 w-4 text-text-2" strokeWidth={1.75} />
                   <span>
@@ -203,7 +207,7 @@ export function RecruiterShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main id="main-content" className="flex-1 p-4 sm:p-6 max-w-[1200px] w-full mx-auto">
+        <main id="main-content" className="flex-1 p-3.5 sm:p-6 max-w-[1200px] w-full mx-auto">
           {children}
         </main>
       </div>

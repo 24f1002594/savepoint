@@ -13,6 +13,7 @@ import {
   useEngineStore,
   type PillSyncState,
 } from '@/engine/store/useEngineStore';
+import { isQaToolsEnabled } from '@/lib/debugFlags';
 import { cn, formatDuration, formatRelativeTime } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Progress } from './ui/controls';
@@ -34,9 +35,10 @@ export function StatePill({ demoState }: { demoState?: PillSyncState }) {
   const [tick, setTick] = useState(0);
   const [announcedText, setAnnouncedText] = useState('');
 
+  const activeForcedState = isQaToolsEnabled() ? forcedPillState : null;
   const effectiveState: PillSyncState =
     demoState ??
-    forcedPillState ??
+    activeForcedState ??
     (pendingConflictsCount > 0 && syncState === 'saved'
       ? 'needs_attention'
       : syncState);
@@ -144,15 +146,15 @@ export function StatePill({ demoState }: { demoState?: PillSyncState }) {
             data-testid="state-pill"
             data-state={effectiveState}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-pill border px-2.5 sm:px-3 py-1.5 text-[12px] sm:text-[13px] leading-4 font-medium transition-colors duration-200 cursor-pointer',
+              'inline-flex items-center gap-1 sm:gap-1.5 rounded-pill border px-2 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-[13px] leading-4 font-medium transition-colors duration-200 cursor-pointer',
               active.toneClass
             )}
           >
             {active.icon}
-            <span className="truncate max-w-[108px] sm:max-w-none">{active.label}</span>
+            <span className="truncate max-w-[92px] sm:max-w-none">{active.label}</span>
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-80 space-y-3">
+        <PopoverContent align="end" className="w-[min(20rem,calc(100vw-1.5rem))] space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-[13px] font-medium text-text">Sync status</span>
             <span className="text-[12px] text-text-3 font-mono">

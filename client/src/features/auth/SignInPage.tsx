@@ -127,12 +127,12 @@ export function SignInPage() {
 
   return (
     <div className="min-h-screen bg-bg flex flex-col">
-      <header className="mx-auto w-full max-w-[1200px] px-6 py-5 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-control bg-accent text-white">
-            <Bookmark className="h-4 w-4" strokeWidth={2} />
+      <header className="mx-auto w-full max-w-[1200px] px-4 sm:px-6 py-3.5 sm:py-5 flex items-center justify-between">
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          <span className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-control bg-accent text-white">
+            <Bookmark className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={2} />
           </span>
-          <span className="text-[16px] font-semibold tracking-tight text-text">
+          <span className="text-[15px] sm:text-[16px] font-semibold tracking-tight text-text">
             SavePoint
           </span>
         </div>
@@ -140,7 +140,7 @@ export function SignInPage() {
           type="button"
           onClick={toggleTheme}
           aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-          className="flex h-9 w-9 items-center justify-center rounded-control border border-border bg-surface text-text-2 hover:text-text cursor-pointer"
+          className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-control border border-border bg-surface text-text-2 hover:text-text cursor-pointer"
         >
           {theme === 'dark' ? (
             <Sun className="h-4 w-4" strokeWidth={1.75} />
@@ -152,11 +152,11 @@ export function SignInPage() {
 
       <main
         id="main-content"
-        className="mx-auto flex-1 w-full max-w-[1200px] px-6 py-8 sm:py-16 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center"
+        className="mx-auto flex-1 w-full max-w-[1200px] px-4 sm:px-6 py-4 sm:py-16 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-12 items-center"
       >
-        <div className="lg:col-span-7 space-y-6">
-          <div className="inline-flex items-center gap-3">
-            <span className="text-[13px] font-medium text-text-3">
+        <div className="lg:col-span-7 space-y-3 sm:space-y-6">
+          <div className="inline-flex flex-wrap items-center gap-2 sm:gap-3">
+            <span className="text-[12px] sm:text-[13px] font-medium text-text-3">
               Live state indicator
             </span>
             <StatePill demoState={DEMO_STATES[demoStep]} />
@@ -166,7 +166,7 @@ export function SignInPage() {
             Assessments that never lose your place.
           </h1>
 
-          <p className="text-[18px] leading-7 text-text-2 max-w-lg">
+          <p className="text-[14px] sm:text-[18px] leading-5 sm:leading-7 text-text-2 max-w-lg">
             Keep typing through dropped signal, switch devices mid-test with
             server-authoritative time, and review an auditable trail of every
             state change.
@@ -174,24 +174,25 @@ export function SignInPage() {
         </div>
 
         <div className="lg:col-span-5">
-          <Card className="p-6 sm:p-8 rounded-dialog shadow-md space-y-6">
+          <Card className="p-4 sm:p-8 rounded-dialog shadow-md space-y-4 sm:space-y-6">
             <div>
               <h2 className="type-h3 text-text">
                 {mode === 'login' ? 'Sign in to SavePoint' : 'Create a candidate account'}
               </h2>
-              <p className="mt-1 text-[14px] text-text-2">
+              <p className="mt-1 text-[13px] sm:text-[14px] text-text-2">
                 {mode === 'login'
                   ? 'Continue your assessment or review candidate attempts.'
                   : 'Register as a candidate to take assigned assessments.'}
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
               <Button
                 variant="secondary"
                 disabled={submitting}
                 onClick={() => void handleDemoLogin('CANDIDATE')}
                 data-testid="demo-candidate-btn"
+                className="px-2.5 sm:px-4 text-[12px] sm:text-[14px]"
               >
                 Try as candidate
               </Button>
@@ -200,6 +201,7 @@ export function SignInPage() {
                 disabled={submitting}
                 onClick={() => void handleDemoLogin('RECRUITER')}
                 data-testid="demo-recruiter-btn"
+                className="px-2.5 sm:px-4 text-[12px] sm:text-[14px]"
               >
                 Try as recruiter
               </Button>

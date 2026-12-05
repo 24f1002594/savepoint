@@ -87,6 +87,20 @@ export function getFieldLabel(entityType: EntityType, fieldKey: string): string 
     return labels[fieldKey] ?? fieldKey;
   }
   if (entityType === 'test_draft') {
+    const draftLabels: Record<string, string> = {
+      title: 'Assessment title',
+      roleTag: 'Role tag',
+      description: 'Assessment description',
+      instructions: 'Candidate instructions',
+      durationMin: 'Assessment duration',
+      passingPercent: 'Passing percentage',
+      offlineBudgetMin: 'Offline budget',
+      graceSec: 'In-flight grace period',
+      windowDays: 'Availability window',
+      questions: 'Question list',
+    };
+    if (draftLabels[fieldKey]) return draftLabels[fieldKey];
+    if (fieldKey.startsWith('question.')) return 'Question item';
     return `Test draft (${fieldKey})`;
   }
   if (fieldKey.startsWith('answer.')) {

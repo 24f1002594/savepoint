@@ -68,15 +68,15 @@ export function ResumeCard({
   return (
     <Card
       data-testid="resume-card"
-      className="rounded-dialog border-border-strong p-6 sm:p-8 bg-surface shadow-md"
+      className="rounded-dialog border-border-strong p-4 sm:p-8 bg-surface shadow-md"
     >
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-        <div className="space-y-3">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-6">
+        <div className="space-y-2 sm:space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="accent">
               {fromOtherDevice ? 'Continue from another device' : 'Resume where you left off'}
             </Badge>
-            <span className="inline-flex items-center gap-1.5 text-[13px] text-text-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] sm:text-[13px] text-text-2">
               {isMobile ? (
                 <Smartphone className="h-3.5 w-3.5" strokeWidth={1.75} />
               ) : (
@@ -88,19 +88,19 @@ export function ResumeCard({
 
           <h2 className="type-h2 text-text">{title}</h2>
 
-          <p className="text-[15px] text-text-2 tabular-nums">
+          <p className="text-[13px] sm:text-[15px] text-text-2 tabular-nums">
             {progressSummary}
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-4 shrink-0">
+        <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2.5 sm:gap-4 shrink-0">
           {attemptMeta && (
-            <div className="inline-flex items-center gap-2 text-[14px] text-text-2 font-mono tabular-nums">
-              <Clock className="h-4 w-4 text-text-3" strokeWidth={1.75} />
+            <div className="inline-flex items-center gap-1.5 sm:gap-2 text-[12px] sm:text-[14px] text-text-2 font-mono tabular-nums">
+              <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-text-3" strokeWidth={1.75} />
               <span>{formatDuration(remainingSec)} left (server time)</span>
             </div>
           )}
-          <Button size="lg" onClick={onResume} data-testid="resume-here-btn">
+          <Button size="lg" onClick={onResume} data-testid="resume-here-btn" className="w-full sm:w-auto">
             <span>Resume here</span>
             <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
           </Button>

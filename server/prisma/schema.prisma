@@ -20,7 +20,16 @@ enum TestStatus {
 
 enum QuestionType {
   MCQ
+  SINGLE_CHOICE
+  MULTI_CHOICE
+  INTEGER
   SHORT_TEXT
+}
+
+enum QuestionDifficulty {
+  EASY
+  MEDIUM
+  HARD
 }
 
 enum AttemptStatus {
@@ -94,9 +103,13 @@ model Test {
   title            String
   roleTag          String
   description      String
+  instructions     String?
   coverTone        String     @default("indigo")
   durationSec      Int
   extendedSec      Int        @default(0)
+  totalMarks       Int        @default(0)
+  passingScore     Int        @default(0)
+  passingPercent   Int        @default(60)
   windowStart      DateTime
   windowEnd        DateTime
   status           TestStatus @default(DRAFT)
@@ -112,18 +125,45 @@ model Test {
 }
 
 model Question {
-  id            String       @id @default(cuid())
-  testId        String
-  order         Int
-  type          QuestionType
-  prompt        String
-  options       Json?
-  correctOption String?
-  marks         Int          @default(1)
+  id             String             @id @default(cuid())
+  testId         String
+  order          Int
+  type           QuestionType
+  difficulty     QuestionDifficulty @default(MEDIUM)
+  prompt         String
+  options        Json?
+  allowMultiple  Boolean            @default(false)
+  correctOption  String?
+  correctOptions Json?
+  correctInteger Int?
+  explanation    String?
+  minWords       Int?
+  maxWords       Int?
+  imageId        String?
+  imageAlt       String?
+  marks          Int                @default(1)
 
-  test Test @relation(fields: [testId], references: [id], onDelete: Cascade)
+  test  Test        @relation(fields: [testId], references: [id], onDelete: Cascade)
+  image MediaAsset? @relation(fields: [imageId], references: [id], onDelete: SetNull)
 
   @@index([testId, order])
+}
+
+model MediaAsset {
+  id           String   @id @default(cuid())
+  uploadedById String
+  originalName String
+  mimeType     String
+  width        Int
+  height       Int
+  sizeSm       Bytes
+  sizeMd       Bytes
+  sizeLg       Bytes
+  createdAt    DateTime @default(now())
+
+  questions Question[]
+
+  @@index([uploadedById])
 }
 
 model Attempt {

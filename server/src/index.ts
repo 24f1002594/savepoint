@@ -13,6 +13,7 @@ import { attemptsRouter } from './modules/attempts/attempts.routes.js';
 import { opsRouter } from './modules/entities/ops.routes.js';
 import { snapshotsRouter } from './modules/snapshots/snapshots.routes.js';
 import { conflictsRouter } from './modules/conflicts/conflicts.routes.js';
+import { mediaRouter } from './modules/media/media.routes.js';
 import { expireOverdueAttempts } from './modules/attempts/attempts.routes.js';
 import { getJwtSecret } from './middleware/auth.js';
 
@@ -86,7 +87,7 @@ app.use(
     }
   })
 );
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 // Health & server-authoritative clock endpoint
 app.get('/api/health', (_req, res) => {
@@ -104,6 +105,7 @@ app.use('/api', attemptsRouter);
 app.use('/api', opsRouter);
 app.use('/api', snapshotsRouter);
 app.use('/api', conflictsRouter);
+app.use('/api', mediaRouter);
 
 // Serve built client static files in single-service production mode
 const clientDistDir = path.resolve(__dirname, '../../client/dist');

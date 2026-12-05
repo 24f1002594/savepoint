@@ -18,7 +18,7 @@ export function QuestionNavigator({
   onSelect: (index: number) => void;
 }) {
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 sm:space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="text-[14px] font-semibold text-text">Questions</h3>
         <span className="text-[12px] text-text-3 tabular-nums">
@@ -26,7 +26,7 @@ export function QuestionNavigator({
         </span>
       </div>
 
-      <div className="grid grid-cols-5 gap-2">
+      <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
         {questions.map((q, idx) => {
           const isCurrent = idx === currentIndex;
           const statusLabel = [
@@ -46,7 +46,7 @@ export function QuestionNavigator({
               aria-current={isCurrent ? 'step' : undefined}
               onClick={() => onSelect(idx)}
               className={cn(
-                'relative h-11 rounded-control border font-mono text-[13px] font-medium tabular-nums flex items-center justify-center transition-colors cursor-pointer',
+                'relative h-10 sm:h-11 rounded-control border font-mono text-[13px] font-medium tabular-nums flex items-center justify-center transition-colors cursor-pointer',
                 isCurrent
                   ? 'border-accent bg-accent text-white'
                   : q.answered

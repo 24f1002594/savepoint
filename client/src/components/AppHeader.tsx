@@ -12,6 +12,7 @@ import { apiFetch } from '@/engine/api';
 import { idbClearUserCache } from '@/engine/store/idb';
 import { useEngineStore } from '@/engine/store/useEngineStore';
 import { disconnectSocket } from '@/engine/sync/socketClient';
+import { isInspectorEnabled } from '@/lib/debugFlags';
 import { getTheme, setTheme } from '@/lib/utils';
 import { StatePill } from './StatePill';
 import {
@@ -26,6 +27,7 @@ export function AppHeader() {
   const navigate = useNavigate();
   const { user, setAuth, inspectorOpen, setInspectorOpen, pendingConflictsCount } =
     useEngineStore();
+  const inspectorEnabled = isInspectorEnabled();
   const [theme, setLocalTheme] = useState<'light' | 'dark'>(() => getTheme());
 
   const toggleTheme = () => {
@@ -55,18 +57,18 @@ export function AppHeader() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-bg/85 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between px-4 sm:px-6">
+      <div className="mx-auto flex h-14 sm:h-16 max-w-[1200px] items-center justify-between px-3 sm:px-6">
         <button
           type="button"
           onClick={() =>
             navigate(user?.role === 'RECRUITER' ? '/recruiter/tests' : '/home')
           }
-          className="flex items-center gap-2.5 text-left cursor-pointer"
+          className="flex items-center gap-2 sm:gap-2.5 text-left cursor-pointer"
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-control bg-accent text-white">
-            <Bookmark className="h-4 w-4" strokeWidth={2} />
+          <span className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-control bg-accent text-white">
+            <Bookmark className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={2} />
           </span>
-          <span className="text-[16px] font-semibold tracking-tight text-text">
+          <span className="text-[15px] sm:text-[16px] font-semibold tracking-tight text-text">
             SavePoint
           </span>
         </button>
@@ -78,7 +80,7 @@ export function AppHeader() {
             type="button"
             onClick={toggleTheme}
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            className="flex h-9 w-9 items-center justify-center rounded-control border border-border bg-surface text-text-2 hover:text-text hover:border-border-strong cursor-pointer"
+            className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-control border border-border bg-surface text-text-2 hover:text-text hover:border-border-strong cursor-pointer"
           >
             {theme === 'dark' ? (
               <Sun className="h-4 w-4" strokeWidth={1.75} />
@@ -92,7 +94,7 @@ export function AppHeader() {
               <button
                 type="button"
                 aria-label="Account menu"
-                className="flex h-9 w-9 items-center justify-center rounded-pill border border-border bg-surface text-[13px] font-semibold text-text hover:border-border-strong cursor-pointer"
+                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-pill border border-border bg-surface text-[12px] sm:text-[13px] font-semibold text-text hover:border-border-strong cursor-pointer"
               >
                 {initials}
               </button>
@@ -107,10 +109,12 @@ export function AppHeader() {
                 </div>
               </div>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => setInspectorOpen(!inspectorOpen)}>
-                <SlidersHorizontal className="h-4 w-4 text-text-2" strokeWidth={1.75} />
-                <span>{inspectorOpen ? 'Hide' : 'Show'} State Inspector</span>
-              </DropdownMenuItem>
+              {inspectorEnabled && (
+                <DropdownMenuItem onClick={() => setInspectorOpen(!inspectorOpen)}>
+                  <SlidersHorizontal className="h-4 w-4 text-text-2" strokeWidth={1.75} />
+                  <span>{inspectorOpen ? 'Hide' : 'Show'} State Inspector</span>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => navigate('/conflicts')}>
                 <ShieldAlert className="h-4 w-4 text-text-2" strokeWidth={1.75} />
                 <span>

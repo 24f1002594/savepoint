@@ -16,7 +16,20 @@ export type AttemptStatus =
 
 export type TestStatus = 'DRAFT' | 'PUBLISHED' | 'ENDED';
 
-export type QuestionType = 'MCQ' | 'SHORT_TEXT';
+export type QuestionType =
+  | 'MCQ'
+  | 'SINGLE_CHOICE'
+  | 'MULTI_CHOICE'
+  | 'INTEGER'
+  | 'SHORT_TEXT';
+
+export type QuestionDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
+
+export function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
 
 export type AttemptEventType =
   | 'STARTED'

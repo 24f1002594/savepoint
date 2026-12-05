@@ -33,7 +33,7 @@ test.describe('P0/P1 Cross-Device Position, Review Stage, and Recruiter Builder 
     // Jump to Q7 and type partial short answer
     await devA.getByRole('button', { name: /Open question navigator/i }).click();
     await devA.getByRole('button', { name: /Question 7/i }).click();
-    await expect(devA.getByText(/Question 7 \/ 10/)).toBeVisible();
+    await expect(devA.getByText(/Question 7 \/ 16/)).toBeVisible();
 
     const partialDraft = 'Draft started on Device A at Q7';
     const taA = devA.locator('textarea').first();
@@ -53,12 +53,12 @@ test.describe('P0/P1 Cross-Device Position, Review Stage, and Recruiter Builder 
     await devB.getByRole('button', { name: 'Sign in' }).click();
     await expect(devB).toHaveURL(/\/home/);
 
-    await expect(devB.getByTestId('resume-card')).toContainText('Question 7 of 10');
+    await expect(devB.getByTestId('resume-card')).toContainText('Question 7 of 16');
     await devB.getByTestId('resume-here-btn').click();
     await expect(devB).toHaveURL(/\/attempt\//);
     await devB.getByTestId('confirm-takeover-btn').click();
 
-    await expect(devB.getByText(/Question 7 \/ 10/)).toBeVisible();
+    await expect(devB.getByText(/Question 7 \/ 16/)).toBeVisible();
     await expect(devB.locator('textarea').first()).toHaveValue(partialDraft);
 
     // 3. Enter Review & submit stage on Device B -> reload -> must restore directly on Review stage
@@ -101,7 +101,7 @@ test.describe('P0/P1 Cross-Device Position, Review Stage, and Recruiter Builder 
       'true'
     );
     const customPrompt = 'Explain optimistic concurrency across devices.';
-    await recA.getByPlaceholder('Question prompt').first().fill(customPrompt);
+    await recA.getByPlaceholder(/question prompt/i).first().fill(customPrompt);
     await recA.waitForTimeout(450);
     await expect(recA.getByTestId('state-pill')).toHaveAttribute('data-state', 'saved', {
       timeout: 8000,
@@ -125,14 +125,14 @@ test.describe('P0/P1 Cross-Device Position, Review Stage, and Recruiter Builder 
       'aria-selected',
       'true'
     );
-    await expect(recB.getByPlaceholder('Question prompt').first()).toHaveValue(
+    await expect(recB.getByPlaceholder(/question prompt/i).first()).toHaveValue(
       customPrompt
     );
 
-    // Publish & clean up builder draft
+    // Save draft & clean up builder draft (publish requires 15+ questions)
     await recB.getByRole('button', { name: 'Next' }).click();
     await recB.getByRole('button', { name: 'Next' }).click();
-    await recB.getByRole('button', { name: /Publish assessment/i }).click();
+    await recB.getByRole('button', { name: /Save as draft/i }).click();
     await expect(recB).toHaveURL(/\/recruiter\/tests/);
 
     // 5. Verify test_draft scoping blocks accessing another recruiter's draft ID

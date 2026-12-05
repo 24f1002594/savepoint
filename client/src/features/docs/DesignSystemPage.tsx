@@ -38,25 +38,25 @@ export function DesignSystemPage() {
   return (
     <div className="min-h-screen bg-bg">
       <header className="sticky top-0 z-30 border-b border-border bg-bg/85 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="flex h-8 w-8 items-center justify-center rounded-control bg-accent text-white">
-              <Bookmark className="h-4 w-4" strokeWidth={2} />
+        <div className="mx-auto flex h-14 sm:h-16 max-w-[1200px] items-center justify-between px-3.5 sm:px-6 gap-2">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-control bg-accent text-white">
+              <Bookmark className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={2} />
             </span>
-            <div>
-              <h1 className="text-[15px] font-semibold text-text">
+            <div className="min-w-0">
+              <h1 className="text-[14px] sm:text-[15px] font-semibold text-text truncate">
                 SavePoint Design System
               </h1>
-              <p className="text-[12px] text-text-3">
+              <p className="hidden sm:block text-[12px] text-text-3">
                 Tokens, typography, State Pill & primitives
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Link
               to="/signin"
-              className="inline-flex items-center gap-1.5 text-[14px] text-text-2 hover:text-text"
+              className="inline-flex items-center gap-1.5 text-[13px] sm:text-[14px] text-text-2 hover:text-text"
             >
               <ArrowLeft className="h-4 w-4" />
               <span>App</span>
@@ -65,7 +65,7 @@ export function DesignSystemPage() {
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              className="flex h-9 w-9 items-center justify-center rounded-control border border-border bg-surface text-text-2 hover:text-text cursor-pointer"
+              className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-control border border-border bg-surface text-text-2 hover:text-text cursor-pointer"
             >
               {theme === 'dark' ? (
                 <Sun className="h-4 w-4" strokeWidth={1.75} />
@@ -77,7 +77,7 @@ export function DesignSystemPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1200px] px-4 sm:px-6 py-10 space-y-12">
+      <main className="mx-auto max-w-[1200px] px-3.5 sm:px-6 py-6 sm:py-10 space-y-8 sm:space-y-12">
         {/* 1. State System */}
         <section className="space-y-4">
           <h2 className="type-h2 text-text">Signature State Pill (All 7 States)</h2>

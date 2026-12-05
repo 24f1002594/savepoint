@@ -7,6 +7,11 @@ import { Badge, Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/controls';
 
+interface QuestionEval {
+  expectedAnswer: unknown;
+  explanation: string | null;
+}
+
 interface ResultAttemptData {
   attempt: {
     id: string;
@@ -18,7 +23,16 @@ interface ResultAttemptData {
     test: {
       title: string;
       roleTag: string;
-      questions: Array<{ id: string; type: 'MCQ' | 'SHORT_TEXT' }>;
+      totalMarks?: number;
+      passingScore?: number;
+      passingPercent?: number;
+      questions: Array<{
+        id: string;
+        order: number;
+        type: string;
+        prompt: string;
+        marks: number;
+      }>;
     };
   };
   fields: Array<{
@@ -29,6 +43,7 @@ interface ResultAttemptData {
     manualScore?: number | null;
     graderNote?: string | null;
   }>;
+  evaluations?: Record<string, QuestionEval>;
 }
 
 export function ResultPage() {
@@ -80,25 +95,25 @@ export function ResultPage() {
     <div className="min-h-screen bg-bg">
       <AppHeader />
 
-      <main id="main-content" className="mx-auto max-w-[680px] px-4 sm:px-6 py-12">
+      <main id="main-content" className="mx-auto max-w-[680px] px-3.5 sm:px-6 py-5 sm:py-12">
         <button
           type="button"
           onClick={() => navigate('/home')}
-          className="mb-6 inline-flex items-center gap-1.5 text-[14px] text-text-2 hover:text-text cursor-pointer"
+          className="mb-4 sm:mb-6 inline-flex items-center gap-1.5 text-[13px] sm:text-[14px] text-text-2 hover:text-text cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
           <span>Back to assessments</span>
         </button>
 
         {loading ? (
-          <Card className="p-8 space-y-4">
+          <Card className="p-5 sm:p-8 space-y-3 sm:space-y-4">
             <Skeleton className="h-6 w-40" />
-            <Skeleton className="h-16 w-36" />
+            <Skeleton className="h-14 sm:h-16 w-36" />
             <Skeleton className="h-20 w-full" />
           </Card>
         ) : error || !data ? (
-          <Card className="p-8 text-center space-y-4">
-            <p className="text-[15px] text-state-error-fg">
+          <Card className="p-6 sm:p-8 text-center space-y-4">
+            <p className="text-[14px] sm:text-[15px] text-state-error-fg">
               {error || 'Result not found.'}
             </p>
             <Button variant="secondary" onClick={() => navigate('/home')}>
@@ -106,8 +121,8 @@ export function ResultPage() {
             </Button>
           </Card>
         ) : (
-          <Card className="p-8 sm:p-10 rounded-dialog shadow-md space-y-8">
-            <div className="space-y-2">
+          <Card className="p-5 sm:p-10 rounded-dialog shadow-md space-y-5 sm:space-y-8">
+            <div className="space-y-1.5 sm:space-y-2">
               <div className="flex items-center gap-2">
                 <Badge
                   tone={
@@ -123,25 +138,98 @@ export function ResultPage() {
                 </Badge>
               </div>
               <h1 className="type-h2 text-text">{data.attempt.test.title}</h1>
-              <p className="text-[14px] text-text-2">
+              <p className="text-[13px] sm:text-[14px] text-text-2">
                 {data.attempt.test.roleTag}
               </p>
             </div>
 
-            <div className="border-y border-border py-8">
-              <p className="text-[13px] font-medium text-text-3">
-                Automated objective score
-              </p>
-              <div
-                className="mt-2 type-display text-text tabular-nums"
-                data-testid="result-score"
-              >
-                {data.attempt.score ?? 0}{' '}
-                <span className="text-[28px] font-normal text-text-3">
-                  / {data.attempt.maxScore ?? 0}
-                </span>
+            <div className="border-y border-border py-4 sm:py-8 flex flex-wrap items-end justify-between gap-3 sm:gap-4">
+              <div>
+                <p className="text-[12px] sm:text-[13px] font-medium text-text-3">
+                  Automated objective score
+                </p>
+                <div
+                  className="mt-1 sm:mt-2 type-display text-text tabular-nums"
+                  data-testid="result-score"
+                >
+                  {data.attempt.score ?? 0}{' '}
+                  <span className="text-[18px] sm:text-[28px] font-normal text-text-3">
+                    / {data.attempt.maxScore ?? 0}
+                  </span>
+                </div>
               </div>
+              {typeof data.attempt.test.passingScore === 'number' &&
+                data.attempt.test.passingScore > 0 && (
+                  <div className="text-left sm:text-right">
+                    <span className="block text-[12px] text-text-3">
+                      Passing threshold: {data.attempt.test.passingScore} marks (
+                      {data.attempt.test.passingPercent ?? 60}%)
+                    </span>
+                    <Badge
+                      className="mt-1"
+                      tone={
+                        (data.attempt.score ?? 0) >= data.attempt.test.passingScore
+                          ? 'saved'
+                          : 'neutral'
+                      }
+                    >
+                      {(data.attempt.score ?? 0) >= data.attempt.test.passingScore
+                        ? 'Passed threshold'
+                        : 'Pending / below threshold'}
+                    </Badge>
+                  </div>
+                )}
             </div>
+
+            {data.evaluations && (
+              <div className="space-y-3">
+                <h2 className="text-[15px] font-semibold text-text">
+                  Question review & explanations
+                </h2>
+                <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+                  {data.attempt.test.questions.map((q) => {
+                    const field = data.fields.find(
+                      (f) => f.fieldKey === `answer.${q.id}`
+                    );
+                    const ev = data.evaluations?.[q.id];
+                    const formattedVal = Array.isArray(field?.value)
+                      ? field.value.join(', ')
+                      : field?.value !== null && field?.value !== undefined
+                        ? String(field.value)
+                        : '—';
+                    return (
+                      <div
+                        key={q.id}
+                        className="rounded-control border border-border bg-surface-2 p-3 text-[13px] space-y-1"
+                      >
+                        <div className="flex items-center justify-between text-[12px] text-text-3">
+                          <span>
+                            Q{q.order} · {q.type.replace('_', ' ')}
+                          </span>
+                          <span>{q.marks} marks</span>
+                        </div>
+                        <p className="font-medium text-text">{q.prompt}</p>
+                        <p className="text-text-2">
+                          Your answer: <span className="text-text">{formattedVal}</span>
+                        </p>
+                        {ev?.expectedAnswer !== null &&
+                          ev?.expectedAnswer !== undefined && (
+                            <p className="text-state-saved-fg">
+                              Expected:{' '}
+                              {Array.isArray(ev.expectedAnswer)
+                                ? ev.expectedAnswer.join(', ')
+                                : String(ev.expectedAnswer)}
+                            </p>
+                          )}
+                        {ev?.explanation && (
+                          <p className="text-text-3">{ev.explanation}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-3 text-[14px] text-text-2">
               <div className="flex items-center gap-2.5">

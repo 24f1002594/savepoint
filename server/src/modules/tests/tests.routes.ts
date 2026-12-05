@@ -37,8 +37,12 @@ testsRouter.get('/tests', requireAuth, async (req: AuthedRequest, res) => {
       roleTag: true,
       description: true,
       coverTone: true,
+      instructions: true,
       durationSec: true,
       extendedSec: true,
+      totalMarks: true,
+      passingScore: true,
+      passingPercent: true,
       windowStart: true,
       windowEnd: true,
       status: true,
@@ -68,8 +72,12 @@ testsRouter.get('/tests', requireAuth, async (req: AuthedRequest, res) => {
     title: t.title,
     roleTag: t.roleTag,
     description: t.description,
+    instructions: t.instructions,
     coverTone: t.coverTone,
     durationSec: t.durationSec + t.extendedSec,
+    totalMarks: t.totalMarks,
+    passingScore: t.passingScore,
+    passingPercent: t.passingPercent,
     windowStart: t.windowStart,
     windowEnd: t.windowEnd,
     status: t.status,
@@ -122,6 +130,81 @@ testsRouter.get(
   }
 );
 
+function mapQuestionCreateData(
+  questions: Array<{
+    type: 'MCQ' | 'SINGLE_CHOICE' | 'MULTI_CHOICE' | 'INTEGER' | 'SHORT_TEXT';
+    difficulty?: 'EASY' | 'MEDIUM' | 'HARD';
+    prompt: string;
+    options?: string[];
+    allowMultiple?: boolean;
+    correctOption?: string;
+    correctOptions?: string[];
+    correctInteger?: number | null;
+    explanation?: string;
+    minWords?: number | null;
+    maxWords?: number | null;
+    imageId?: string | null;
+    imageAlt?: string | null;
+    marks: number;
+  }>
+) {
+  return questions.map((q, idx) => {
+    const isMulti = q.type === 'MULTI_CHOICE' || (q.type === 'MCQ' && Boolean(q.allowMultiple));
+    const isChoice = isMulti || q.type === 'SINGLE_CHOICE' || q.type === 'MCQ';
+    return {
+      order: idx + 1,
+      type: q.type,
+      difficulty: q.difficulty ?? 'MEDIUM',
+      prompt: q.prompt,
+      options: isChoice ? (q.options ?? []) : undefined,
+      allowMultiple: isMulti,
+      correctOption:
+        isChoice && !isMulti ? (q.correctOption ?? q.options?.[0] ?? '') : null,
+      correctOptions: isMulti ? (q.correctOptions ?? []) : undefined,
+      correctInteger: q.type === 'INTEGER' ? (q.correctInteger ?? null) : null,
+      explanation: q.explanation?.trim() || null,
+      minWords: q.type === 'SHORT_TEXT' ? (q.minWords ?? null) : null,
+      maxWords: q.type === 'SHORT_TEXT' ? (q.maxWords ?? null) : null,
+      imageId: q.imageId || null,
+      imageAlt: q.imageAlt?.trim() || null,
+      marks: q.marks,
+    };
+  });
+}
+
+// Recruiter: fetch a single owned test (for editing/previewing)
+testsRouter.get(
+  '/recruiter/tests/:id',
+  requireAuth,
+  requireRole('RECRUITER'),
+  async (req: AuthedRequest, res) => {
+    const testId = String(req.params.id);
+    const test = await prisma.test.findUnique({
+      where: { id: testId },
+      include: {
+        questions: {
+          orderBy: { order: 'asc' },
+          include: {
+            image: {
+              select: { id: true, width: true, height: true, originalName: true },
+            },
+          },
+        },
+        _count: { select: { attempts: true } },
+      },
+    });
+    if (!test) {
+      res.status(404).json({ error: 'Test not found' });
+      return;
+    }
+    if (test.createdById !== req.user!.userId) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    res.json({ test });
+  }
+);
+
 // Recruiter: create a test (draft or immediate publish)
 testsRouter.post(
   '/recruiter/tests',
@@ -135,16 +218,23 @@ testsRouter.post(
     }
 
     const data = parsed.data;
-    const publish = Boolean((req.body as { publish?: boolean }).publish);
-    const coverTone = (req.body as { coverTone?: string }).coverTone || 'indigo';
+    const publish = Boolean(data.publish);
+    const coverTone = data.coverTone || 'indigo';
+    const totalMarks = data.questions.reduce((sum, q) => sum + q.marks, 0);
+    const passingPercent = data.passingPercent ?? 60;
+    const passingScore = Math.ceil((totalMarks * passingPercent) / 100);
 
     const test = await prisma.test.create({
       data: {
         title: data.title,
         roleTag: data.roleTag,
         description: data.description,
+        instructions: data.instructions?.trim() || null,
         coverTone,
         durationSec: data.durationSec,
+        totalMarks,
+        passingPercent,
+        passingScore,
         windowStart: new Date(data.windowStart),
         windowEnd: new Date(data.windowEnd),
         status: publish ? 'PUBLISHED' : 'DRAFT',
@@ -152,14 +242,7 @@ testsRouter.post(
         graceSec: data.graceSec,
         createdById: req.user!.userId,
         questions: {
-          create: data.questions.map((q, idx) => ({
-            order: idx + 1,
-            type: q.type,
-            prompt: q.prompt,
-            options: q.type === 'MCQ' ? (q.options ?? []) : undefined,
-            correctOption: q.type === 'MCQ' ? (q.correctOption ?? q.options?.[0] ?? '') : null,
-            marks: q.marks,
-          })),
+          create: mapQuestionCreateData(data.questions),
         },
       },
       include: { questions: { orderBy: { order: 'asc' } } },
@@ -182,7 +265,10 @@ testsRouter.put(
       return;
     }
 
-    const existing = await prisma.test.findUnique({ where: { id: testId } });
+    const existing = await prisma.test.findUnique({
+      where: { id: testId },
+      include: { _count: { select: { attempts: true } } },
+    });
     if (!existing) {
       res.status(404).json({ error: 'Test not found' });
       return;
@@ -191,9 +277,25 @@ testsRouter.put(
       res.status(403).json({ error: 'Not authorized to modify another recruiter’s test' });
       return;
     }
+    if (existing._count.attempts > 0) {
+      res.status(409).json({
+        error:
+          'Cannot overwrite questions on an assessment that already has candidate attempts.',
+      });
+      return;
+    }
 
     const data = parsed.data;
-    const coverTone = (req.body as { coverTone?: string }).coverTone || existing.coverTone;
+    const coverTone = data.coverTone || existing.coverTone;
+    const totalMarks = data.questions.reduce((sum, q) => sum + q.marks, 0);
+    const passingPercent = data.passingPercent ?? existing.passingPercent;
+    const passingScore = Math.ceil((totalMarks * passingPercent) / 100);
+    const nextStatus =
+      data.publish === true
+        ? 'PUBLISHED'
+        : data.publish === false
+          ? 'DRAFT'
+          : existing.status;
 
     const updated = await prisma.$transaction(async (tx) => {
       await tx.question.deleteMany({ where: { testId } });
@@ -203,22 +305,19 @@ testsRouter.put(
           title: data.title,
           roleTag: data.roleTag,
           description: data.description,
+          instructions: data.instructions?.trim() || null,
           coverTone,
           durationSec: data.durationSec,
+          totalMarks,
+          passingPercent,
+          passingScore,
+          status: nextStatus,
           windowStart: new Date(data.windowStart),
           windowEnd: new Date(data.windowEnd),
           offlineBudgetSec: data.offlineBudgetSec,
           graceSec: data.graceSec,
           questions: {
-            create: data.questions.map((q, idx) => ({
-              order: idx + 1,
-              type: q.type,
-              prompt: q.prompt,
-              options: q.type === 'MCQ' ? (q.options ?? []) : undefined,
-              correctOption:
-                q.type === 'MCQ' ? (q.correctOption ?? q.options?.[0] ?? '') : null,
-              marks: q.marks,
-            })),
+            create: mapQuestionCreateData(data.questions),
           },
         },
         include: { questions: { orderBy: { order: 'asc' } } },
@@ -229,14 +328,17 @@ testsRouter.put(
   }
 );
 
-// Recruiter: publish a draft test (strict ownership)
+// Recruiter: publish a draft test (strict ownership + minimum rules enforcement)
 testsRouter.post(
   '/recruiter/tests/:id/publish',
   requireAuth,
   requireRole('RECRUITER'),
   async (req: AuthedRequest, res) => {
     const testId = String(req.params.id);
-    const existing = await prisma.test.findUnique({ where: { id: testId } });
+    const existing = await prisma.test.findUnique({
+      where: { id: testId },
+      include: { questions: { orderBy: { order: 'asc' } } },
+    });
     if (!existing) {
       res.status(404).json({ error: 'Test not found' });
       return;
@@ -245,10 +347,21 @@ testsRouter.post(
       res.status(403).json({ error: 'Forbidden' });
       return;
     }
+    if (existing.durationSec < 1800) {
+      res.status(400).json({ error: 'Minimum assessment duration is 30 minutes before publishing' });
+      return;
+    }
+    if (existing.questions.length < 15) {
+      res.status(400).json({ error: 'Assessment must contain at least 15 questions before publishing' });
+      return;
+    }
+
+    const totalMarks = existing.questions.reduce((s, q) => s + q.marks, 0);
+    const passingScore = Math.ceil((totalMarks * existing.passingPercent) / 100);
 
     const test = await prisma.test.update({
       where: { id: testId },
-      data: { status: 'PUBLISHED' },
+      data: { status: 'PUBLISHED', totalMarks, passingScore },
     });
     res.json({ test });
   }

@@ -34,6 +34,17 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//],
         runtimeCaching: [
           {
+            urlPattern: /^\/api\/media\//,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'savepoint-media-cache',
+              expiration: {
+                maxEntries: 100,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+            },
+          },
+          {
             urlPattern: /^\/api\//,
             handler: 'NetworkOnly',
           },

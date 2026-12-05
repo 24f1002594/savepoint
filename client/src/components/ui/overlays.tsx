@@ -22,7 +22,7 @@ export function DialogContent({
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px]" />
       <DialogPrimitive.Content
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-dialog border border-border bg-surface p-6 shadow-lg',
+          'fixed left-1/2 top-1/2 z-50 w-[calc(100%-1.5rem)] max-w-lg max-h-[90vh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 rounded-dialog border border-border bg-surface p-4 sm:p-6 shadow-lg',
           className
         )}
         {...props}
@@ -105,7 +105,7 @@ export const PopoverContent = React.forwardRef<
       align={align}
       sideOffset={sideOffset}
       className={cn(
-        'z-50 w-80 rounded-card border border-border bg-surface p-4 shadow-md',
+        'z-50 w-[min(20rem,calc(100vw-1.5rem))] rounded-card border border-border bg-surface p-3.5 sm:p-4 shadow-md',
         className
       )}
       {...props}
