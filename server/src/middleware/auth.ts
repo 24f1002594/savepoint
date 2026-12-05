@@ -29,6 +29,7 @@ export interface AuthPayload {
   userId: string;
   email: string;
   role: Role;
+  tokenType?: 'access' | 'refresh';
 }
 
 export interface AuthedRequest extends Request {
@@ -36,13 +37,31 @@ export interface AuthedRequest extends Request {
 }
 
 export function signToken(payload: AuthPayload): string {
-  return jwt.sign(payload, getJwtSecret(), {
+  return jwt.sign({ ...payload, tokenType: 'access' }, getJwtSecret(), {
     expiresIn: (process.env.JWT_EXPIRES_IN || '12h') as jwt.SignOptions['expiresIn'],
   });
 }
 
+export function signRefreshToken(payload: AuthPayload): string {
+  return jwt.sign({ ...payload, tokenType: 'refresh' }, getJwtSecret(), {
+    expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'],
+  });
+}
+
 export function verifyToken(token: string): AuthPayload {
-  return jwt.verify(token, getJwtSecret()) as AuthPayload;
+  const payload = jwt.verify(token, getJwtSecret()) as AuthPayload;
+  if (payload.tokenType === 'refresh') {
+    throw new Error('Refresh token cannot be used as an access token');
+  }
+  return payload;
+}
+
+export function verifyRefreshToken(token: string): AuthPayload {
+  const payload = jwt.verify(token, getJwtSecret()) as AuthPayload;
+  if (payload.tokenType === 'access') {
+    throw new Error('Access token cannot be used as a refresh token');
+  }
+  return payload;
 }
 
 export function requireAuth(

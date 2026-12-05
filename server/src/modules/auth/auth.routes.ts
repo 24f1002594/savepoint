@@ -5,8 +5,9 @@ import { prisma } from '../../db/prisma.js';
 import {
   authRateLimiter,
   requireAuth,
+  signRefreshToken,
   signToken,
-  verifyToken,
+  verifyRefreshToken,
   type AuthedRequest,
 } from '../../middleware/auth.js';
 
@@ -118,7 +119,8 @@ authRouter.post('/login', authRateLimiter, async (req, res) => {
   }
 
   const token = signToken({ userId: user.id, email: user.email, role: user.role });
-  setAuthCookie(req, res, token);
+  const refreshToken = signRefreshToken({ userId: user.id, email: user.email, role: user.role });
+  setAuthCookie(req, res, refreshToken);
   res.json({
     token,
     user: {
@@ -178,7 +180,8 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
   await seedCandidateDetailFields(user.id, deviceId, user);
 
   const token = signToken({ userId: user.id, email: user.email, role: user.role });
-  setAuthCookie(req, res, token);
+  const refreshToken = signRefreshToken({ userId: user.id, email: user.email, role: user.role });
+  setAuthCookie(req, res, refreshToken);
   res.status(201).json({
     token,
     user: {
@@ -193,6 +196,10 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
 });
 
 authRouter.post('/demo-login', authRateLimiter, async (req, res) => {
+  if (process.env.NODE_ENV === 'production' && process.env.ENABLE_DEMO_AUTH === 'false') {
+    res.status(403).json({ error: 'Demo login is disabled in this environment' });
+    return;
+  }
   const parsed = demoLoginSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid demo login request' });
@@ -215,7 +222,8 @@ authRouter.post('/demo-login', authRateLimiter, async (req, res) => {
   }
 
   const token = signToken({ userId: user.id, email: user.email, role: user.role });
-  setAuthCookie(req, res, token);
+  const refreshToken = signRefreshToken({ userId: user.id, email: user.email, role: user.role });
+  setAuthCookie(req, res, refreshToken);
   res.json({
     token,
     user: {
@@ -260,7 +268,7 @@ authRouter.post('/refresh', async (req, res) => {
     return;
   }
   try {
-    const payload = verifyToken(cookieToken);
+    const payload = verifyRefreshToken(cookieToken);
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
       select: {
@@ -281,7 +289,12 @@ authRouter.post('/refresh', async (req, res) => {
       email: user.email,
       role: user.role,
     });
-    setAuthCookie(req, res, freshToken);
+    const freshRefreshToken = signRefreshToken({
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+    });
+    setAuthCookie(req, res, freshRefreshToken);
     res.json({ authenticated: true, token: freshToken, user });
   } catch {
     res.json({ authenticated: false, token: null, user: null });

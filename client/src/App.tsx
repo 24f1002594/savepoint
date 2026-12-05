@@ -140,6 +140,11 @@ function AppBootstrap({ children }: { children: ReactNode }) {
               void flushOutbox();
               void refreshConflicts();
             }
+          } else if (!res.ok && active) {
+            const cached = await idbGetMeta<AuthUser>('cachedUser');
+            if (cached) {
+              store.setAuth(null, cached);
+            }
           }
         } catch {
           // Fall back to cached user if network call fails

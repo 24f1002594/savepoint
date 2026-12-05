@@ -35,16 +35,18 @@ if (process.env.PUBLIC_URL) {
   configuredOrigins.add(process.env.PUBLIC_URL.trim());
 }
 
-function isAllowedOrigin(origin: string | undefined): boolean {
+function isAllowedOrigin(
+  origin: string | undefined,
+  requestHost?: string
+): boolean {
   if (!origin) return true;
   if (configuredOrigins.has(origin)) return true;
   try {
     const parsed = new URL(origin);
-    if (
-      parsed.hostname === 'localhost' ||
-      parsed.hostname === '127.0.0.1' ||
-      parsed.hostname.endsWith('.trycloudflare.com')
-    ) {
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      return true;
+    }
+    if (requestHost && parsed.host === requestHost) {
       return true;
     }
   } catch {
@@ -53,26 +55,35 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   return false;
 }
 
-const corsOriginFn = (
-  origin: string | undefined,
-  cb: (err: Error | null, allow?: boolean) => void
-) => {
-  if (isAllowedOrigin(origin)) {
-    cb(null, true);
-  } else {
-    cb(new Error(`Origin ${origin} not allowed by CORS`));
-  }
-};
-
 app.use(
   helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        fontSrc: ["'self'", 'data:'],
+        connectSrc: ["'self'", 'ws:', 'wss:'],
+        workerSrc: ["'self'", 'blob:'],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'self'"],
+        upgradeInsecureRequests: null,
+      },
+    },
   })
 );
 app.use(
-  cors({
-    origin: corsOriginFn,
-    credentials: true,
+  cors((req, cb) => {
+    const origin = req.headers.origin;
+    const host = (req.headers['x-forwarded-host'] || req.headers.host) as
+      | string
+      | undefined;
+    if (isAllowedOrigin(origin, host)) {
+      cb(null, { origin: true, credentials: true });
+    } else {
+      cb(new Error(`Origin ${origin} not allowed by CORS`));
+    }
   })
 );
 app.use(express.json({ limit: '2mb' }));
@@ -123,7 +134,7 @@ app.use(
 // Fail fast in production if JWT_SECRET is not configured properly
 getJwtSecret();
 
-initSocketServer(httpServer, corsOriginFn);
+initSocketServer(httpServer, isAllowedOrigin);
 
 // Periodically expire abandoned attempts whose deadline + grace window has passed
 const expiryInterval = setInterval(() => {

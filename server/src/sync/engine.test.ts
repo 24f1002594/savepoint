@@ -88,4 +88,21 @@ describe('Server Engine Invariants', () => {
     expect(check.isFlagged).toBe(true);
     expect(check.reasons).toEqual(['offline_budget_exceeded']);
   });
+
+  it('separates refresh tokens from short-lived access tokens cleanly', async () => {
+    const { signToken, signRefreshToken, verifyToken, verifyRefreshToken } =
+      await import('../middleware/auth.js');
+    const payload = {
+      userId: 'u-1',
+      email: 'user@savepoint.dev',
+      role: 'CANDIDATE' as const,
+    };
+    const access = signToken(payload);
+    const refresh = signRefreshToken(payload);
+
+    expect(verifyToken(access).userId).toBe('u-1');
+    expect(verifyRefreshToken(refresh).userId).toBe('u-1');
+    expect(() => verifyToken(refresh)).toThrow(/Refresh token/);
+    expect(() => verifyRefreshToken(access)).toThrow(/Access token/);
+  });
 });

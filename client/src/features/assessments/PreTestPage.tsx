@@ -12,6 +12,7 @@ import {
   captureSnapshot,
   clearRemoteSnapshot,
   deleteLocalSnapshot,
+  resolveLatestSnapshot,
 } from '@/engine/snapshots/snapshots';
 import { useEngineStore } from '@/engine/store/useEngineStore';
 import { AppHeader } from '@/components/AppHeader';
@@ -69,6 +70,21 @@ export function PreTestPage() {
         setName(String(hydrated.name?.value ?? meRes.user.name ?? ''));
         setCollege(String(hydrated.college?.value ?? meRes.user.college ?? ''));
         setBranch(String(hydrated.branch?.value ?? meRes.user.branch ?? ''));
+
+        if (testId) {
+          const snap = await resolveLatestSnapshot('pre_test', testId);
+          if (active && snap) {
+            if (typeof snap.transient.unsavedDrafts?.consent === 'boolean') {
+              setConsent(snap.transient.unsavedDrafts.consent);
+            }
+            requestAnimationFrame(() => {
+              window.scrollTo(0, snap.uiState.scrollY || 0);
+              if (snap.uiState.focusedField) {
+                document.getElementById(snap.uiState.focusedField)?.focus();
+              }
+            });
+          }
+        }
       } catch (err) {
         if (active) {
           setError(
@@ -85,6 +101,26 @@ export function PreTestPage() {
     };
   }, [testId, setActiveSession]);
 
+  const persistPreTestSnapshot = (nextConsent = consent) => {
+    if (!testId) return;
+    const activeId = (document.activeElement as HTMLElement | null)?.id;
+    void captureSnapshot({
+      workflow: 'pre_test',
+      entityId: testId,
+      step: 0,
+      uiState: {
+        route: `/pretest/${testId}`,
+        scrollY: window.scrollY,
+        focusedField: activeId || undefined,
+      },
+      transient: {
+        testTitle: test?.title ?? 'Pre-test confirmation',
+        unsavedCount: useEngineStore.getState().outboxItems.length,
+        unsavedDrafts: { consent: nextConsent },
+      },
+    });
+  };
+
   const handleDetailChange = (fieldKey: 'name' | 'college' | 'branch', val: string) => {
     if (fieldKey === 'name') setName(val);
     if (fieldKey === 'college') setCollege(val);
@@ -97,18 +133,7 @@ export function PreTestPage() {
       value: val,
       epoch: 1,
     });
-    if (testId) {
-      void captureSnapshot({
-        workflow: 'pre_test',
-        entityId: testId,
-        step: 0,
-        uiState: { route: `/pretest/${testId}`, scrollY: window.scrollY },
-        transient: {
-          testTitle: test?.title ?? 'Pre-test confirmation',
-          unsavedCount: useEngineStore.getState().outboxItems.length,
-        },
-      });
-    }
+    persistPreTestSnapshot();
   };
 
   const handleStart = async () => {
@@ -282,7 +307,11 @@ export function PreTestPage() {
             <label className="flex items-start gap-3 cursor-pointer">
               <Checkbox
                 checked={consent}
-                onCheckedChange={(v) => setConsent(Boolean(v))}
+                onCheckedChange={(v) => {
+                  const next = Boolean(v);
+                  setConsent(next);
+                  persistPreTestSnapshot(next);
+                }}
                 id="consent-check"
               />
               <span className="text-[14px] leading-5 text-text-2">

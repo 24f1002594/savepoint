@@ -76,7 +76,33 @@ export function CandidateHomePage() {
   const [tests, setTests] = useState<CandidateTestItem[]>([]);
   const [resumeCandidate, setResumeCandidate] =
     useState<RemoteResumeCandidate | null>(null);
-  const [filter, setFilter] = useState<FilterKey>('all');
+  const [filter, setFilter] = useState<FilterKey>(() => {
+    try {
+      const saved = localStorage.getItem(
+        `savepoint-home-filter:${user?.id ?? 'anon'}`
+      );
+      if (
+        saved === 'all' ||
+        saved === 'available' ||
+        saved === 'in_progress' ||
+        saved === 'completed'
+      ) {
+        return saved;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return 'all';
+  });
+
+  const changeFilter = (next: FilterKey) => {
+    setFilter(next);
+    try {
+      localStorage.setItem(`savepoint-home-filter:${user?.id ?? 'anon'}`, next);
+    } catch {
+      // Ignore storage error
+    }
+  };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -234,7 +260,7 @@ export function CandidateHomePage() {
                   type="button"
                   role="tab"
                   aria-selected={filter === key}
-                  onClick={() => setFilter(key)}
+                  onClick={() => changeFilter(key)}
                   className={cn(
                     'h-9 rounded-pill border px-4 text-[14px] font-medium transition-colors cursor-pointer',
                     filter === key

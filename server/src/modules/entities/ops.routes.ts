@@ -23,15 +23,40 @@ opsRouter.get(
     const entityType = String(req.params.entityType);
     const entityId = String(req.params.entityId);
 
-    if (entityType === 'candidate_details' && entityId !== req.user!.userId) {
-      res.status(403).json({ error: 'Forbidden' });
-      return;
-    }
-    if (
-      entityType === 'test_draft' &&
-      (req.user!.role !== 'RECRUITER' ||
-        !entityId.startsWith(`${req.user!.userId}:`))
-    ) {
+    if (entityType === 'candidate_details') {
+      if (entityId !== req.user!.userId) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+    } else if (entityType === 'test_draft') {
+      if (
+        req.user!.role !== 'RECRUITER' ||
+        !entityId.startsWith(`${req.user!.userId}:`)
+      ) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+    } else if (entityType === 'attempt') {
+      const attempt = await prisma.attempt.findUnique({
+        where: { id: entityId },
+        select: {
+          candidateId: true,
+          test: { select: { createdById: true } },
+        },
+      });
+      if (!attempt) {
+        res.status(404).json({ error: 'Attempt not found' });
+        return;
+      }
+      const isCandidateOwner = attempt.candidateId === req.user!.userId;
+      const isRecruiterOwner =
+        req.user!.role === 'RECRUITER' &&
+        attempt.test.createdById === req.user!.userId;
+      if (!isCandidateOwner && !isRecruiterOwner) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+    } else {
       res.status(403).json({ error: 'Forbidden' });
       return;
     }

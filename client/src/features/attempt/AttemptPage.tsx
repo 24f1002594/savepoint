@@ -148,8 +148,13 @@ export function AttemptPage() {
       const step = stepOverride ?? currentIdx;
       const mode = viewModeOverride ?? viewMode;
       const style = viewStyleOverride ?? viewStyle;
-      const activeEl = document.activeElement;
+      const activeEl = document.activeElement as HTMLElement | null;
       const isText = activeEl instanceof HTMLTextAreaElement;
+      const focusedField =
+        activeEl?.id &&
+        (activeEl.id.startsWith('short-answer-') || activeEl.id.startsWith('mcq-opt-'))
+          ? activeEl.id
+          : undefined;
       const flaggedIds = Object.entries(flags)
         .filter(([, v]) => v)
         .map(([k]) => k);
@@ -161,7 +166,7 @@ export function AttemptPage() {
         uiState: {
           route: `/attempt/${attemptId}`,
           scrollY: window.scrollY,
-          focusedField: isText ? activeEl.id : undefined,
+          focusedField,
           cursorStart: isText ? activeEl.selectionStart : undefined,
           cursorEnd: isText ? activeEl.selectionEnd : undefined,
           navigatorOpen: mobileNavOpen,
@@ -271,19 +276,26 @@ export function AttemptPage() {
           }
 
           requestAnimationFrame(() => {
-            window.scrollTo(0, snap.uiState.scrollY || 0);
-            if (snap.uiState.focusedField && textareaRef.current) {
-              textareaRef.current.focus();
-              if (
-                typeof snap.uiState.cursorStart === 'number' &&
-                typeof snap.uiState.cursorEnd === 'number'
-              ) {
-                textareaRef.current.setSelectionRange(
-                  snap.uiState.cursorStart,
-                  snap.uiState.cursorEnd
-                );
+            requestAnimationFrame(() => {
+              window.scrollTo(0, snap.uiState.scrollY || 0);
+              const focusTarget = snap.uiState.focusedField
+                ? document.getElementById(snap.uiState.focusedField)
+                : textareaRef.current;
+              if (focusTarget instanceof HTMLTextAreaElement) {
+                focusTarget.focus();
+                if (
+                  typeof snap.uiState.cursorStart === 'number' &&
+                  typeof snap.uiState.cursorEnd === 'number'
+                ) {
+                  focusTarget.setSelectionRange(
+                    snap.uiState.cursorStart,
+                    snap.uiState.cursorEnd
+                  );
+                }
+              } else if (focusTarget instanceof HTMLElement) {
+                focusTarget.focus();
               }
-            }
+            });
           });
         }
 
@@ -785,6 +797,7 @@ export function AttemptPage() {
                 return (
                   <button
                     key={opt}
+                    id={`mcq-opt-${q.id}-${oIdx}`}
                     type="button"
                     role="radio"
                     aria-checked={checked}

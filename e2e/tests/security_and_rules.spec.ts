@@ -176,6 +176,34 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     await expect(recPage.getByText('Recruiter flag decision')).toBeVisible();
     await expect(recPage.getByText('Short answer graded')).toBeVisible();
 
+    // Cross-candidate IDOR check on /api/entities/attempt/:id must return 403
+    const otherCandRes = await request.post('/api/auth/register', {
+      data: {
+        email: `other_${Date.now()}@savepoint.dev`,
+        password: 'password123',
+        name: 'Other Candidate',
+        deviceId: 'dev-other-1',
+      },
+    });
+    expect(otherCandRes.status()).toBe(201);
+    const otherToken = ((await otherCandRes.json()) as { token: string }).token;
+
+    const idorAttemptRes = await request.get(`/api/entities/attempt/${attemptId}`, {
+      headers: { Authorization: `Bearer ${otherToken}` },
+    });
+    expect(idorAttemptRes.status()).toBe(403);
+
+    const unknownEntityRes = await request.get('/api/entities/unknown_type/any_id', {
+      headers: { Authorization: `Bearer ${otherToken}` },
+    });
+    expect(unknownEntityRes.status()).toBe(403);
+
+    // Wildcard untrusted trycloudflare CORS origin must be rejected
+    const evilCorsRes = await request.get('/api/health', {
+      headers: { Origin: 'https://evil-attacker.trycloudflare.com' },
+    });
+    expect(evilCorsRes.headers()['access-control-allow-origin']).toBeUndefined();
+
     await recCtx.close();
   });
 });

@@ -12,15 +12,23 @@ function deviceKey(userId: string, deviceId: string): string {
 
 export function initSocketServer(
   httpServer: HttpServer,
-  corsOrigin:
-    | string
-    | string[]
-    | ((origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => void)
+  allowOriginCheck: (origin: string | undefined, requestHost?: string) => boolean
 ): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
     cors: {
-      origin: corsOrigin,
+      origin: true,
       credentials: true,
+    },
+    allowRequest: (req, callback) => {
+      const origin = req.headers.origin as string | undefined;
+      const host = (req.headers['x-forwarded-host'] || req.headers.host) as
+        | string
+        | undefined;
+      if (allowOriginCheck(origin, host)) {
+        callback(null, true);
+      } else {
+        callback(`Origin ${origin ?? ''} not allowed`, false);
+      }
     },
     transports: ['websocket', 'polling'],
   });
@@ -81,20 +89,39 @@ export function initSocketServer(
       // Non-fatal presence tracking error
     }
 
-    socket.on('join:attempt', (attemptId: string) => {
-      if (typeof attemptId === 'string' && attemptId) {
+    socket.on('join:attempt', async (attemptId: string) => {
+      if (typeof attemptId !== 'string' || !attemptId) return;
+      try {
+        const attempt = await prisma.attempt.findUnique({
+          where: { id: attemptId },
+          select: {
+            candidateId: true,
+            activeDeviceId: true,
+            status: true,
+            test: { select: { createdById: true } },
+          },
+        });
+        const isCandidateOwner = attempt?.candidateId === userId;
+        const isRecruiterOwner =
+          socket.data.role === 'RECRUITER' &&
+          attempt?.test.createdById === userId;
+        if (!isCandidateOwner && !isRecruiterOwner) {
+          socket.emit('socket:error', { error: 'Unauthorized room join' });
+          return;
+        }
         socket.join(`attempt:${attemptId}`);
-        void prisma.attempt
-          .updateMany({
-            where: {
-              id: attemptId,
-              candidateId: userId,
-              activeDeviceId: deviceId,
-              status: 'IN_PROGRESS',
-            },
+        if (
+          isCandidateOwner &&
+          attempt.activeDeviceId === deviceId &&
+          attempt.status === 'IN_PROGRESS'
+        ) {
+          await prisma.attempt.update({
+            where: { id: attemptId },
             data: { lastHeartbeatAt: new Date(), serverOfflineStartedAt: null },
-          })
-          .catch(() => {});
+          });
+        }
+      } catch {
+        // Non-fatal room check error
       }
     });
 
@@ -104,9 +131,22 @@ export function initSocketServer(
       }
     });
 
-    socket.on('join:test', (testId: string) => {
-      if (typeof testId === 'string' && testId) {
-        socket.join(`test:${testId}`);
+    socket.on('join:test', async (testId: string) => {
+      if (typeof testId !== 'string' || !testId) return;
+      try {
+        const test = await prisma.test.findUnique({
+          where: { id: testId },
+          select: { status: true, createdById: true },
+        });
+        if (!test) return;
+        const canJoin =
+          test.status === 'PUBLISHED' ||
+          (socket.data.role === 'RECRUITER' && test.createdById === userId);
+        if (canJoin) {
+          socket.join(`test:${testId}`);
+        }
+      } catch {
+        // Non-fatal room check error
       }
     });
 

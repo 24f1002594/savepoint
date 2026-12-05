@@ -107,15 +107,46 @@ snapshotsRouter.get('/snapshots/latest', requireAuth, async (req: AuthedRequest,
     }
   }
 
+  let resumeCandidate: {
+    snapshot: typeof latest;
+    fromOtherDevice: boolean;
+    attemptMeta: typeof attemptMeta;
+  } | null = {
+    snapshot: latest,
+    fromOtherDevice: latest.deviceId !== currentDeviceId,
+    attemptMeta,
+  };
+
+  if (latest.workflow === 'attempt' && !attemptMeta) {
+    resumeCandidate = null;
+  } else if (latest.workflow === 'pre_test' && latest.entityId) {
+    const test = await prisma.test.findUnique({
+      where: { id: latest.entityId },
+      select: {
+        status: true,
+        windowEnd: true,
+        attempts: {
+          where: { candidateId: userId },
+          select: { status: true },
+        },
+      },
+    });
+    const existingStatus = test?.attempts[0]?.status;
+    if (
+      !test ||
+      test.status !== 'PUBLISHED' ||
+      test.windowEnd.getTime() < Date.now() ||
+      (existingStatus && existingStatus !== 'IN_PROGRESS')
+    ) {
+      await prisma.sessionSnapshot.deleteMany({
+        where: { userId, workflow: 'pre_test', entityId: latest.entityId },
+      });
+      resumeCandidate = null;
+    }
+  }
+
   res.json({
-    resumeCandidate:
-      latest.workflow === 'attempt' && !attemptMeta
-        ? null
-        : {
-            snapshot: latest,
-            fromOtherDevice: latest.deviceId !== currentDeviceId,
-            attemptMeta,
-          },
+    resumeCandidate,
     snapshots,
   });
 });
