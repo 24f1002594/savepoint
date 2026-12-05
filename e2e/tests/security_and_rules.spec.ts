@@ -206,4 +206,157 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
 
     await recCtx.close();
   });
+
+  test('enforces media auth, refresh token revocation, snapshot priority preservation, offline submission queue, and word-count warnings', async ({
+    browser,
+    request,
+  }) => {
+    // 1. Upload draft media as recruiter and verify access control
+    const recLogin = await request.post('/api/auth/demo-login', {
+      data: { role: 'RECRUITER', deviceId: 'sec-rec-media' },
+    });
+    expect(recLogin.status()).toBe(200);
+    const { token: recToken } = (await recLogin.json()) as { token: string };
+
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAYAAABpYH0BAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAlUlEQVRoge2W0QkDQRCFrq+UYulbjOkhB3ks+DENiDLv+XDszs8MnuCdVwIFkAC6rCgDCaAZyL1LoIQJoBnIPsUSJoCubeqJEEDXRjVjCKA3XUOaAJqB7FMsYQLo2qaeCAF0bVQzhgB60zWkCaAZyD7FEiaArm3qiRBA10Y1YwigN11DmgCagexTLGEC6Nqmngj/B/gF3jR5w3sYw3wAAAAASUVORK5CYII=';
+    const uploadRes = await request.post('/api/recruiter/media', {
+      headers: { Authorization: `Bearer ${recToken}` },
+      data: { fileName: 'secret-draft.png', dataUrl: tinyPng },
+    });
+    expect(uploadRes.status()).toBe(201);
+    const { asset } = (await uploadRes.json()) as { asset: { id: string } };
+
+    // Fresh request context (no cookies/headers) must receive 401
+    const unauthCtx = await browser.newContext();
+    const unauthMediaRes = await unauthCtx.request.get(`/api/media/${asset.id}`);
+    expect(unauthMediaRes.status()).toBe(401);
+
+    // Registered candidate cannot read unlinked/draft recruiter diagram (403),
+    // but can refresh once, replay fails on rotated token, and logout revokes refresh session
+    const candEmail = `media_cand_${Date.now()}@savepoint.dev`;
+    const candReg = await unauthCtx.request.post('/api/auth/register', {
+      data: {
+        email: candEmail,
+        password: 'password123',
+        name: 'Media Guard Candidate',
+        deviceId: 'dev-media-guard',
+      },
+    });
+    expect(candReg.status()).toBe(201);
+    const { token: candToken } = (await candReg.json()) as {
+      token: string;
+    };
+
+    const candDraftMedia = await unauthCtx.request.get(`/api/media/${asset.id}`, {
+      headers: { Authorization: `Bearer ${candToken}` },
+    });
+    expect(candDraftMedia.status()).toBe(403);
+
+    const ownerDraftMedia = await request.get(`/api/media/${asset.id}`, {
+      headers: { Authorization: `Bearer ${recToken}` },
+    });
+    expect(ownerDraftMedia.status()).toBe(200);
+
+    // Refresh works via cookie in unauthCtx, then logout revokes it
+    const refreshOk = await unauthCtx.request.post('/api/auth/refresh');
+    expect(((await refreshOk.json()) as { authenticated: boolean }).authenticated).toBe(true);
+    await unauthCtx.request.post('/api/auth/logout');
+    const refreshAfterLogout = await unauthCtx.request.post('/api/auth/refresh');
+    expect(
+      ((await refreshAfterLogout.json()) as { authenticated: boolean }).authenticated
+    ).toBe(false);
+    await unauthCtx.close();
+
+    // 2. Snapshot isolation & priority: saving a pre_test snapshot must NOT erase active attempt snapshot
+    const candLogin = await request.post('/api/auth/login', {
+      data: {
+        email: candEmail,
+        password: 'password123',
+        deviceId: 'dev-snap-1',
+      },
+    });
+    const { token: snapToken } = (await candLogin.json()) as { token: string };
+
+    const startRes = await request.post('/api/tests/test-frontend-systems/start', {
+      headers: { Authorization: `Bearer ${snapToken}` },
+      data: { deviceId: 'dev-snap-1' },
+    });
+    const { attempt } = (await startRes.json()) as { attempt: { id: string } };
+
+    await request.put('/api/snapshots', {
+      headers: { Authorization: `Bearer ${snapToken}` },
+      data: {
+        deviceId: 'dev-snap-1',
+        workflow: 'attempt',
+        entityId: attempt.id,
+        step: 4,
+        uiState: { route: `/attempt/${attempt.id}`, scrollY: 120 },
+        transient: { testTitle: 'Frontend Systems & Resilient State' },
+      },
+    });
+    await request.put('/api/snapshots', {
+      headers: { Authorization: `Bearer ${snapToken}` },
+      data: {
+        deviceId: 'dev-snap-1',
+        workflow: 'pre_test',
+        entityId: 'test-distributed-backend',
+        step: 0,
+        uiState: { route: '/pretest/test-distributed-backend', scrollY: 0 },
+        transient: { testTitle: 'Distributed Backend & Sync Architecture' },
+      },
+    });
+
+    const latestRes = await request.get('/api/snapshots/latest?deviceId=dev-snap-2', {
+      headers: { Authorization: `Bearer ${snapToken}` },
+    });
+    const latestJson = (await latestRes.json()) as {
+      resumeCandidate: { snapshot: { workflow: string; entityId: string; step: number } } | null;
+    };
+    expect(latestJson.resumeCandidate?.snapshot.workflow).toBe('attempt');
+    expect(latestJson.resumeCandidate?.snapshot.entityId).toBe(attempt.id);
+    expect(latestJson.resumeCandidate?.snapshot.step).toBe(4);
+
+    // 3. Offline submission queue + word-count validation warnings in UI
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    await page.goto('/signin');
+    await page.evaluate(
+      async ({ email }) => {
+        await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password: 'password123', deviceId: 'dev-snap-browser' }),
+        });
+      },
+      { email: candEmail }
+    );
+    await page.goto(`/attempt/${attempt.id}`);
+    const takeoverBtn = page.getByTestId('confirm-takeover-btn');
+    await expect(takeoverBtn).toBeVisible({ timeout: 5000 });
+    await takeoverBtn.click();
+    await expect(takeoverBtn).toBeHidden();
+
+    // Answer Q7 (SHORT_TEXT, minWords: 12) with just 2 words -> warning must appear on submit dialog
+    await page.getByRole('button', { name: /^Question 7,/ }).click();
+    await page.locator('textarea').first().fill('Too short');
+    await page.waitForTimeout(400);
+
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
+    await ctx.setOffline(true);
+
+    await page.getByRole('button', { name: /Review & submit/i }).first().click();
+    await page.getByTestId('open-submit-dialog-btn').click();
+    await expect(page.getByTestId('submit-validation-warnings')).toBeVisible();
+    await expect(page.getByTestId('submit-validation-warnings')).toContainText('Q7');
+
+    // Queue submission while offline
+    await page.getByTestId('confirm-submit-btn').click();
+    await expect(page.getByTestId('queued-submit-banner')).toBeVisible();
+
+    // Come back online -> queued submission auto-finalizes and redirects to /result/:id
+    await ctx.setOffline(false);
+    await expect(page).toHaveURL(new RegExp(`/result/${attempt.id}`), { timeout: 10000 });
+    await ctx.close();
+  });
 });

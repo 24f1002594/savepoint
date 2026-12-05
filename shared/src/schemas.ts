@@ -64,6 +64,7 @@ export const snapshotPutSchema = z.object({
     cursorEnd: z.number().optional(),
     navigatorOpen: z.boolean().optional(),
     activeTab: z.string().optional(),
+    viewStyle: z.enum(['paged', 'list']).optional(),
   }),
   transient: z.record(z.unknown()),
 });

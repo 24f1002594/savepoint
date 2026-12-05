@@ -9,10 +9,12 @@ SavePoint is a hiring assessment platform built on a deterministic **StateSync E
 
 ## Key Capabilities
 
-- **Whole-State Reconstruction:** Separates per-field versioned entity state (`entity_fields`) from per-device UI context (`session_snapshots`: route, question index, scroll, focus/cursor, navigator state, drafts).
-- **Offline-First Outbox & Crash Recovery:** Edits persist immediately to IndexedDB (`idb`) and queue in a persistent outbox (`opId`, `baseVersion`, `deviceId`, `epoch`, `offlineMs`). A `vite-plugin-pwa` service worker caches the app shell so closing and reopening a tab offline restores the exact assessment state.
+- **Whole-State Reconstruction:** Separates per-field versioned entity state (`entity_fields`) from per-(device, workflow, entity) UI context (`session_snapshots`: route, question index, paged/list view style, throttled scroll position, focus/cursor, navigator state, drafts) with `keepalive` capture on tab switch/close.
+- **Offline-First Outbox, Crash Recovery & Offline Submit Queueing:** Edits persist immediately to IndexedDB (`idb`) and queue in a persistent outbox (`opId`, `baseVersion`, `deviceId`, `epoch`, `offlineMs`). A `vite-plugin-pwa` service worker precaches the app shell and caches `/api/media` WebP diagrams (`CacheFirst`), offline test submissions queue reliably for auto-finalization on reconnect, and recruiter assessments/attempts remain readable offline.
+- **Multiple Attempts & Comprehensive 4-Type Assessments:** Candidates can attempt open published assessments multiple times with isolated per-attempt state, attempt badges, and preserved history; supports Single Choice, Multi Choice (checkboxes), Integer, and Word-Limited Short Text questions alongside 3-tier WebP (`480w`/`960w`/`1440w`) technical diagrams.
 - **Server-Owned Time & Offline Budget:** Attempt deadlines are computed server-side (`min(started_at + duration, window_end)`). Clients measure clock offset via `/api/time` for display only. Offline work beyond the per-test budget or grace window is stored, flagged (`LATE_ANSWER_FLAGGED`), excluded from default automated scoring, and surfaced to the recruiter.
-- **Cross-Device Resume & Takeover Epochs:** One active device owns an attempt at a time. Resuming elsewhere prompts takeover confirmation, increments `session_epoch`, locks the previous device via Socket.IO (`attempt:superseded`), and prevents duplicate tabs on the same device via `BroadcastChannel`.
+- **Cross-Device Resume & Takeover Epochs:** One active device owns an attempt at a time. Resuming elsewhere prompts takeover confirmation, increments `session_epoch`, locks the previous device via Socket.IO (`attempt:superseded`), and prevents duplicate tabs on the same device via `BroadcastChannel`. Candidate home filters and granular builder questions (`question.<uid>`) sync cleanly across devices.
+- **Hardened Security Posture:** HTTP-only revocable & rotating refresh tokens (`RefreshSession`), signed `savepoint_media` authorization cookies (`401` unauthenticated / `403` unauthorized draft media), strict Helmet CSP without `'unsafe-inline'` scripts, and non-privileged public signup.
 - **Per-Field Conflict Policy Registry (`shared/`):**
   - `user-resolves` (candidate details, recruiter test-builder drafts) → 3-way merge screen (`Original · This device · Other device`).
   - `active-device-wins` (attempt answers & flags) → current `session_epoch` takes precedence; stale offline edits are preserved in `conflicts` + `ops_log` with a plain-language explanation.
@@ -37,7 +39,7 @@ npm install
 cp .env.example .env
 # Edit DATABASE_URL in .env if using Neon or a custom PostgreSQL instance
 
-# 3. Push schema & seed demo data (3 assessments x 10 questions + demo accounts)
+# 3. Push schema & seed demo data (3 assessments: 16 + 15 + 15 questions with WebP diagrams + demo accounts)
 npm run db:migrate --workspace=server -- --name init || npx prisma db push --schema=server/prisma/schema.prisma
 npm run db:seed
 
@@ -94,18 +96,18 @@ npm run test:e2e   # Playwright two-device E2E + 3-way merge + 5x crash benchmar
 | Metric | Measured Result |
 |---|---|
 | Repeated offline crash recovery rate (5 forced tab-close runs) | `5 / 5 (100%)` |
-| In-app snapshot restore (`lastRestoreMs`) | `3 ms – 11 ms` |
-| Cold offline reload restore (5 runs: `205, 156, 177, 128, 132 ms`) | `156 ms` median (`115–205 ms`) |
-| Delta operation sync latency (`POST /api/ops/batch`) | `6 ms – 8 ms` (online) / `15 ms – 25 ms` (reconcile) |
-| Offline-to-online outbox reconciliation + revalidation | `25 ms` flush / `36–41 ms` full reconnect revalidate |
-| Session snapshot payload size | `0.55 KB – 0.58 KB` |
+| In-app snapshot restore (`lastRestoreMs`) | `7 ms – 8 ms` |
+| Cold offline reload restore (5 runs: `92, 108, 109, 102, 101 ms`) | `102 ms` median (`92–109 ms`) |
+| Delta operation sync latency (`POST /api/ops/batch`) | `9 ms` (online) / `23 ms` (reconcile) |
+| Offline-to-online outbox reconciliation + revalidation | `23 ms` flush / `41 ms` full reconnect revalidate |
+| Session snapshot payload size | `0.63 KB` |
 | Design QA (Light/Dark WCAG AA, 360/768/1280/200% zoom, console errors) | `0` overflow, `0` console errors |
 
 ### UI & Design System Showcase
 Visit `/docs/design` in the running app to inspect live tokens, typography, all 7 `StatePill` states, and primitives. Screenshots from the automated QA run are stored in `docs/screenshots/`:
 - [Sign-in (Light)](docs/screenshots/01-signin-light.png) · [Sign-in (Dark)](docs/screenshots/02-signin-dark.png)
 - [Candidate Home & Resume Card](docs/screenshots/03-candidate-home-resume.png)
-- [Attempt Exam Mode (Offline Banner)](docs/screenshots/04-attempt-exam-offline.png)
+- [Attempt Exam Mode (Paged)](docs/screenshots/04-attempt-exam-paged.png) · [Attempt Exam Mode (List)](docs/screenshots/04b-attempt-exam-list.png) · [Offline Banner](docs/screenshots/04-attempt-exam-offline.png)
 - [Three-Way Conflict Merge](docs/screenshots/05-three-way-merge.png)
 - [Recruiter Assessments](docs/screenshots/06-recruiter-tests.png) · [Audit Event Timeline](docs/screenshots/07-recruiter-timeline.png)
 - [State Inspector Drawer](docs/screenshots/08-state-inspector.png) · [Design System Page](docs/screenshots/09-design-system.png)

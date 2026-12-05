@@ -30,7 +30,11 @@ import {
   deleteLocalSnapshot,
   resolveLatestSnapshot,
 } from '@/engine/snapshots/snapshots';
-import { idbGetEntityFields } from '@/engine/store/idb';
+import {
+  idbGetEntityFields,
+  idbGetMeta,
+  idbSetMeta,
+} from '@/engine/store/idb';
 import { useEngineStore } from '@/engine/store/useEngineStore';
 import { subscribeSocketEvents } from '@/engine/sync/socketClient';
 import { DiagramImage } from '@/components/DiagramImage';
@@ -248,7 +252,7 @@ export function TestBuilderPage() {
   }, [draftId, step, setActiveSession]);
 
   const saveBuilderSnapshot = useCallback(
-    (nextStep = step, syncRemote = true) => {
+    (nextStep = step, syncRemote = true, keepalive = false) => {
       const activeEl = document.activeElement as HTMLElement | null;
       void captureSnapshot({
         workflow: 'test_builder',
@@ -265,6 +269,7 @@ export function TestBuilderPage() {
           unsavedCount: useEngineStore.getState().outboxItems.length,
         },
         syncRemote,
+        keepalive,
       });
     },
     [draftId, step, title, questions.length]
@@ -279,6 +284,7 @@ export function TestBuilderPage() {
 
     let changed = false;
     const next = [...current];
+    const uploadedQs: DraftQuestion[] = [];
     for (let i = 0; i < next.length; i++) {
       const q = next[i];
       if (!q.imageId && q.localImageDataUrl) {
@@ -296,6 +302,7 @@ export function TestBuilderPage() {
             localImageDataUrl: null,
             localImageName: null,
           };
+          uploadedQs.push(next[i]);
           changed = true;
         } catch {
           // Retry on next reconnect
@@ -305,13 +312,15 @@ export function TestBuilderPage() {
 
     if (changed) {
       setQuestions(next);
-      enqueueFieldChange({
-        entityType: 'test_draft',
-        entityId: scopedDraftId,
-        fieldKey: 'questions',
-        value: next,
-        epoch: 1,
-      });
+      for (const uq of uploadedQs) {
+        enqueueFieldChange({
+          entityType: 'test_draft',
+          entityId: scopedDraftId,
+          fieldKey: `question.${uq.uid}`,
+          value: uq,
+          epoch: 1,
+        });
+      }
       toast.success('Offline question diagrams optimized and uploaded');
     }
   }, [scopedDraftId]);
@@ -349,7 +358,43 @@ export function TestBuilderPage() {
         setOfflineBudgetMin(map.offlineBudgetMin.value);
       if (typeof map.graceSec?.value === 'number') setGraceSec(map.graceSec.value);
       if (typeof map.windowDays?.value === 'number') setWindowDays(map.windowDays.value);
-      if (Array.isArray(map.questions?.value) && map.questions.value.length > 0) {
+
+      // Reconstruct granular per-question fields first so independent question edits merge cleanly
+      const granularByUid = new Map<string, DraftQuestion>();
+      for (const [k, entry] of Object.entries(map)) {
+        if (k.startsWith('question.') && entry.value && typeof entry.value === 'object') {
+          const uid = k.slice('question.'.length);
+          const norm = normalizeIncomingQuestion({
+            ...(entry.value as Record<string, unknown>),
+            uid,
+          });
+          granularByUid.set(uid, norm);
+        }
+      }
+
+      if (granularByUid.size > 0 || Array.isArray(map.questionOrder?.value)) {
+        const orderList = Array.isArray(map.questionOrder?.value)
+          ? (map.questionOrder.value as string[]).map(String)
+          : [];
+        const ordered: DraftQuestion[] = [];
+        const seen = new Set<string>();
+        for (const uid of orderList) {
+          const found = granularByUid.get(uid);
+          if (found) {
+            ordered.push(found);
+            seen.add(uid);
+          }
+        }
+        // Preserve any concurrent questions added on another device
+        for (const [uid, item] of granularByUid.entries()) {
+          if (!seen.has(uid)) {
+            ordered.push(item);
+          }
+        }
+        if (ordered.length > 0) {
+          setQuestions(ordered);
+        }
+      } else if (Array.isArray(map.questions?.value) && map.questions.value.length > 0) {
         setQuestions(
           (map.questions.value as Array<Record<string, unknown>>).map(
             normalizeIncomingQuestion
@@ -384,6 +429,7 @@ export function TestBuilderPage() {
             }>(`/api/recruiter/tests/${existingTestId}`);
             if (!active) return;
             const t = testRes.test;
+            await idbSetMeta(`cachedBuilderTest:${existingTestId}`, t);
             setTitle(t.title);
             setRoleTag(t.roleTag);
             setDescription(t.description);
@@ -406,6 +452,32 @@ export function TestBuilderPage() {
             res.fields
           );
         } else {
+          if (existingTestId) {
+            const cachedT = await idbGetMeta<{
+              title: string;
+              roleTag: string;
+              description: string;
+              instructions?: string | null;
+              durationSec: number;
+              passingPercent: number;
+              offlineBudgetSec: number;
+              graceSec: number;
+              questions: Array<Record<string, unknown>>;
+            }>(`cachedBuilderTest:${existingTestId}`);
+            if (cachedT && active) {
+              setTitle(cachedT.title);
+              setRoleTag(cachedT.roleTag);
+              setDescription(cachedT.description);
+              if (cachedT.instructions) setInstructions(cachedT.instructions);
+              setDurationMin(Math.max(30, Math.round(cachedT.durationSec / 60)));
+              setPassingPercent(cachedT.passingPercent || 60);
+              setOfflineBudgetMin(Math.round(cachedT.offlineBudgetSec / 60));
+              setGraceSec(cachedT.graceSec);
+              if (cachedT.questions?.length > 0) {
+                setQuestions(cachedT.questions.map(normalizeIncomingQuestion));
+              }
+            }
+          }
           const localFields = await idbGetEntityFields('test_draft', scopedDraftId);
           for (const f of localFields) {
             map[f.fieldKey] = { value: f.value };
@@ -442,23 +514,34 @@ export function TestBuilderPage() {
     };
   }, [draftId, existingTestId, scopedDraftId, applyDraftFieldMap, setActiveSession]);
 
-  // Capture snapshot on tab hide / pagehide
+  // Capture snapshot on tab hide / pagehide (keepalive) and throttled scroll
   useEffect(() => {
     const onHidden = () => {
       if (document.visibilityState === 'hidden') {
         void flushPendingDebounces();
-        saveBuilderSnapshot(step, false);
+        saveBuilderSnapshot(step, navigator.onLine, true);
       }
     };
     const onPageHide = () => {
       void flushPendingDebounces();
-      saveBuilderSnapshot(step, false);
+      saveBuilderSnapshot(step, navigator.onLine, true);
+    };
+    let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+    const onScroll = () => {
+      if (scrollTimer) return;
+      scrollTimer = setTimeout(() => {
+        scrollTimer = null;
+        saveBuilderSnapshot(step, false);
+      }, 350);
     };
     document.addEventListener('visibilitychange', onHidden);
     window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       document.removeEventListener('visibilitychange', onHidden);
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('scroll', onScroll);
+      if (scrollTimer) clearTimeout(scrollTimer);
     };
   }, [saveBuilderSnapshot, step]);
 
@@ -470,7 +553,7 @@ export function TestBuilderPage() {
     saveBuilderSnapshot(bounded, true);
   };
 
-  const syncField = (fieldKey: string, value: unknown, nextStep = step) => {
+  const syncField = (fieldKey: string, value: unknown, nextStep = step, qCount?: number) => {
     enqueueFieldChange({
       entityType: 'test_draft',
       entityId: scopedDraftId,
@@ -492,24 +575,35 @@ export function TestBuilderPage() {
         testTitle:
           fieldKey === 'title' ? String(value) || 'Untitled draft' : title || 'Untitled draft',
         totalQuestions:
-          fieldKey === 'questions' && Array.isArray(value)
+          qCount ??
+          (fieldKey === 'questions' && Array.isArray(value)
             ? value.length
-            : questions.length,
+            : questions.length),
         unsavedCount: useEngineStore.getState().outboxItems.length,
       },
     });
   };
 
   const addQuestion = (type: BuilderQuestionType = 'SINGLE_CHOICE') => {
-    const next = [...questions, makeEmptyQuestion(type)];
+    const created = makeEmptyQuestion(type);
+    const next = [...questions, created];
     setQuestions(next);
-    syncField('questions', next);
+    syncField(`question.${created.uid}`, created, step, next.length);
+    syncField(
+      'questionOrder',
+      next.map((q) => q.uid),
+      step,
+      next.length
+    );
   };
 
   const updateQuestion = (idx: number, patch: Partial<DraftQuestion>) => {
     const next = questions.map((q, i) => (i === idx ? { ...q, ...patch } : q));
+    const updatedQ = next[idx];
     setQuestions(next);
-    syncField('questions', next);
+    if (updatedQ) {
+      syncField(`question.${updatedQ.uid}`, updatedQ, step, next.length);
+    }
   };
 
   const moveQuestion = (idx: number, dir: -1 | 1) => {
@@ -519,7 +613,12 @@ export function TestBuilderPage() {
     const [item] = next.splice(idx, 1);
     next.splice(target, 0, item);
     setQuestions(next);
-    syncField('questions', next);
+    syncField(
+      'questionOrder',
+      next.map((q) => q.uid),
+      step,
+      next.length
+    );
   };
 
   const handleImageUpload = async (idx: number, file: File | null) => {
@@ -912,9 +1011,18 @@ export function TestBuilderPage() {
                           <button
                             type="button"
                             onClick={() => {
+                              const removed = questions[idx];
                               const next = questions.filter((_, i) => i !== idx);
                               setQuestions(next);
-                              syncField('questions', next);
+                              if (removed) {
+                                syncField(`question.${removed.uid}`, null, step, next.length);
+                              }
+                              syncField(
+                                'questionOrder',
+                                next.map((item) => item.uid),
+                                step,
+                                next.length
+                              );
                             }}
                             className="p-1.5 text-text-3 hover:text-state-error-fg cursor-pointer"
                             aria-label="Remove question"

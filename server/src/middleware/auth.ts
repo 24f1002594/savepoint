@@ -29,11 +29,16 @@ export interface AuthPayload {
   userId: string;
   email: string;
   role: Role;
-  tokenType?: 'access' | 'refresh';
+  tokenType?: 'access' | 'refresh' | 'media';
+  jti?: string;
 }
 
 export interface AuthedRequest extends Request {
   user?: AuthPayload;
+}
+
+export function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 export function signToken(payload: AuthPayload): string {
@@ -43,7 +48,17 @@ export function signToken(payload: AuthPayload): string {
 }
 
 export function signRefreshToken(payload: AuthPayload): string {
-  return jwt.sign({ ...payload, tokenType: 'refresh' }, getJwtSecret(), {
+  return jwt.sign(
+    { ...payload, tokenType: 'refresh', jti: crypto.randomUUID() },
+    getJwtSecret(),
+    {
+      expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'],
+    }
+  );
+}
+
+export function signMediaToken(payload: Pick<AuthPayload, 'userId' | 'email' | 'role'>): string {
+  return jwt.sign({ ...payload, tokenType: 'media' }, getJwtSecret(), {
     expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'],
   });
 }
@@ -53,6 +68,9 @@ export function verifyToken(token: string): AuthPayload {
   if (payload.tokenType === 'refresh') {
     throw new Error('Refresh token cannot be used as an access token');
   }
+  if (payload.tokenType && payload.tokenType !== 'access') {
+    throw new Error('Non-access token cannot be used as an access token');
+  }
   return payload;
 }
 
@@ -60,6 +78,17 @@ export function verifyRefreshToken(token: string): AuthPayload {
   const payload = jwt.verify(token, getJwtSecret()) as AuthPayload;
   if (payload.tokenType === 'access') {
     throw new Error('Access token cannot be used as a refresh token');
+  }
+  if (payload.tokenType !== 'refresh') {
+    throw new Error('Invalid refresh token type');
+  }
+  return payload;
+}
+
+export function verifyMediaToken(token: string): AuthPayload {
+  const payload = jwt.verify(token, getJwtSecret()) as AuthPayload;
+  if (payload.tokenType !== 'media') {
+    throw new Error('Invalid media token type');
   }
   return payload;
 }

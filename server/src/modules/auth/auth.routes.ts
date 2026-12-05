@@ -4,7 +4,9 @@ import { demoLoginSchema, loginSchema, registerSchema } from '@savepoint/shared'
 import { prisma } from '../../db/prisma.js';
 import {
   authRateLimiter,
+  hashToken,
   requireAuth,
+  signMediaToken,
   signRefreshToken,
   signToken,
   verifyRefreshToken,
@@ -14,17 +16,58 @@ import {
 export const authRouter = Router();
 
 const REFRESH_COOKIE = 'savepoint_refresh';
+const MEDIA_COOKIE = 'savepoint_media';
 
-function setAuthCookie(req: Request, res: Response, token: string) {
+function setAuthCookies(
+  req: Request,
+  res: Response,
+  refreshToken: string,
+  mediaToken: string
+) {
   const isHttps =
     req.secure || req.headers['x-forwarded-proto'] === 'https';
-  res.cookie(REFRESH_COOKIE, token, {
+  const maxAge = 7 * 24 * 60 * 60 * 1000;
+  res.cookie(REFRESH_COOKIE, refreshToken, {
     httpOnly: true,
     sameSite: 'lax',
     secure: isHttps,
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    maxAge,
     path: '/api/auth',
   });
+  res.cookie(MEDIA_COOKIE, mediaToken, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isHttps,
+    maxAge,
+    path: '/api/media',
+  });
+}
+
+async function issueAuthSession(
+  req: Request,
+  res: Response,
+  user: { id: string; email: string; role: 'CANDIDATE' | 'RECRUITER' }
+): Promise<string> {
+  const token = signToken({ userId: user.id, email: user.email, role: user.role });
+  const refreshToken = signRefreshToken({
+    userId: user.id,
+    email: user.email,
+    role: user.role,
+  });
+  const mediaToken = signMediaToken({
+    userId: user.id,
+    email: user.email,
+    role: user.role,
+  });
+  await prisma.refreshSession.create({
+    data: {
+      userId: user.id,
+      tokenHash: hashToken(refreshToken),
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    },
+  });
+  setAuthCookies(req, res, refreshToken, mediaToken);
+  return token;
 }
 
 function readCookie(cookieHeader: string | undefined, name: string): string | null {
@@ -118,9 +161,7 @@ authRouter.post('/login', authRateLimiter, async (req, res) => {
     await seedCandidateDetailFields(user.id, deviceId, user);
   }
 
-  const token = signToken({ userId: user.id, email: user.email, role: user.role });
-  const refreshToken = signRefreshToken({ userId: user.id, email: user.email, role: user.role });
-  setAuthCookie(req, res, refreshToken);
+  const token = await issueAuthSession(req, res, user);
   res.json({
     token,
     user: {
@@ -179,9 +220,7 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
   await upsertDevice(user.id, deviceId, deviceLabel, req.headers['user-agent']);
   await seedCandidateDetailFields(user.id, deviceId, user);
 
-  const token = signToken({ userId: user.id, email: user.email, role: user.role });
-  const refreshToken = signRefreshToken({ userId: user.id, email: user.email, role: user.role });
-  setAuthCookie(req, res, refreshToken);
+  const token = await issueAuthSession(req, res, user);
   res.status(201).json({
     token,
     user: {
@@ -221,9 +260,7 @@ authRouter.post('/demo-login', authRateLimiter, async (req, res) => {
     await seedCandidateDetailFields(user.id, deviceId, user);
   }
 
-  const token = signToken({ userId: user.id, email: user.email, role: user.role });
-  const refreshToken = signRefreshToken({ userId: user.id, email: user.email, role: user.role });
-  setAuthCookie(req, res, refreshToken);
+  const token = await issueAuthSession(req, res, user);
   res.json({
     token,
     user: {
@@ -269,6 +306,21 @@ authRouter.post('/refresh', async (req, res) => {
   }
   try {
     const payload = verifyRefreshToken(cookieToken);
+    const tokenHash = hashToken(cookieToken);
+    const session = await prisma.refreshSession.findUnique({
+      where: { tokenHash },
+    });
+    if (
+      !session ||
+      session.revokedAt !== null ||
+      session.expiresAt.getTime() <= Date.now()
+    ) {
+      res.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
+      res.clearCookie(MEDIA_COOKIE, { path: '/api/media' });
+      res.json({ authenticated: false, token: null, user: null });
+      return;
+    }
+
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
       select: {
@@ -284,6 +336,7 @@ authRouter.post('/refresh', async (req, res) => {
       res.json({ authenticated: false, token: null, user: null });
       return;
     }
+
     const freshToken = signToken({
       userId: user.id,
       email: user.email,
@@ -294,14 +347,46 @@ authRouter.post('/refresh', async (req, res) => {
       email: user.email,
       role: user.role,
     });
-    setAuthCookie(req, res, freshRefreshToken);
+    const freshMediaToken = signMediaToken({
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+    });
+
+    await prisma.$transaction([
+      prisma.refreshSession.update({
+        where: { id: session.id },
+        data: { revokedAt: new Date() },
+      }),
+      prisma.refreshSession.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashToken(freshRefreshToken),
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        },
+      }),
+    ]);
+
+    setAuthCookies(req, res, freshRefreshToken, freshMediaToken);
     res.json({ authenticated: true, token: freshToken, user });
   } catch {
     res.json({ authenticated: false, token: null, user: null });
   }
 });
 
-authRouter.post('/logout', (_req, res) => {
+authRouter.post('/logout', async (req, res) => {
+  const cookieToken = readCookie(req.headers.cookie, REFRESH_COOKIE);
+  if (cookieToken) {
+    try {
+      await prisma.refreshSession.updateMany({
+        where: { tokenHash: hashToken(cookieToken), revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    } catch {
+      // Non-fatal logout cleanup
+    }
+  }
   res.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
+  res.clearCookie(MEDIA_COOKIE, { path: '/api/media' });
   res.json({ ok: true });
 });

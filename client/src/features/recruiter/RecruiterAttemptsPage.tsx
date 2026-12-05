@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { RefreshCw, Search } from 'lucide-react';
 import { apiFetch } from '@/engine/api';
+import { idbGetMeta, idbSetMeta } from '@/engine/store/idb';
 import { formatDuration } from '@/lib/utils';
 import { Badge, Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -39,14 +40,26 @@ export function RecruiterAttemptsPage() {
 
   const load = useCallback(async () => {
     setError(null);
+    const cacheKey = `cachedRecruiterAttempts:${testIdFilter || 'all'}`;
     try {
-      const url = testIdFilter
-        ? `/api/recruiter/attempts?testId=${encodeURIComponent(testIdFilter)}`
-        : '/api/recruiter/attempts';
-      const data = await apiFetch<{ attempts: RecruiterAttemptRow[] }>(url);
-      setAttempts(data.attempts);
+      if (navigator.onLine) {
+        const url = testIdFilter
+          ? `/api/recruiter/attempts?testId=${encodeURIComponent(testIdFilter)}`
+          : '/api/recruiter/attempts';
+        const data = await apiFetch<{ attempts: RecruiterAttemptRow[] }>(url);
+        setAttempts(data.attempts);
+        await idbSetMeta(cacheKey, data.attempts);
+      } else {
+        const cached = await idbGetMeta<RecruiterAttemptRow[]>(cacheKey);
+        setAttempts(cached ?? []);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load attempts');
+      const cached = await idbGetMeta<RecruiterAttemptRow[]>(cacheKey);
+      if (cached && cached.length > 0) {
+        setAttempts(cached);
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load attempts');
+      }
     } finally {
       setLoading(false);
     }

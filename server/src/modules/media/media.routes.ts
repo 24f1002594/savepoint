@@ -1,11 +1,43 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import sharp, { type Metadata } from 'sharp';
 import { prisma } from '../../db/prisma.js';
 import {
   requireAuth,
   requireRole,
+  verifyMediaToken,
+  verifyToken,
   type AuthedRequest,
+  type AuthPayload,
 } from '../../middleware/auth.js';
+
+function readCookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(rest.join('='));
+  }
+  return null;
+}
+
+function authenticateMediaRequest(req: Request): AuthPayload | null {
+  const header = req.headers.authorization;
+  if (header?.startsWith('Bearer ')) {
+    try {
+      return verifyToken(header.slice('Bearer '.length).trim());
+    } catch {
+      return null;
+    }
+  }
+  const mediaCookie = readCookieValue(req.headers.cookie, 'savepoint_media');
+  if (mediaCookie) {
+    try {
+      return verifyMediaToken(mediaCookie);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 export const mediaRouter = Router();
 
@@ -120,16 +152,51 @@ mediaRouter.post(
 );
 
 mediaRouter.get('/media/:id', async (req, res) => {
+  const authUser = authenticateMediaRequest(req);
+  if (!authUser) {
+    res.status(401).json({ error: 'Authentication required to access diagrams' });
+    return;
+  }
+
   const id = String(req.params.id);
   const wParam = Number(req.query.w || 960);
 
   const asset = await prisma.mediaAsset.findUnique({
     where: { id },
-    select: { mimeType: true, sizeSm: true, sizeMd: true, sizeLg: true },
+    select: {
+      uploadedById: true,
+      mimeType: true,
+      sizeSm: true,
+      sizeMd: true,
+      sizeLg: true,
+      questions: {
+        select: {
+          test: {
+            select: {
+              status: true,
+              createdById: true,
+            },
+          },
+        },
+      },
+    },
   });
 
   if (!asset) {
     res.status(404).json({ error: 'Image not found' });
+    return;
+  }
+
+  const canAccess =
+    asset.uploadedById === authUser.userId ||
+    asset.questions.some(
+      (q) =>
+        q.test.status === 'PUBLISHED' ||
+        q.test.status === 'ENDED' ||
+        q.test.createdById === authUser.userId
+    );
+  if (!canAccess) {
+    res.status(403).json({ error: 'Not authorized to view this assessment media' });
     return;
   }
 
@@ -141,7 +208,8 @@ mediaRouter.get('/media/:id', async (req, res) => {
         : asset.sizeLg;
 
   res.setHeader('Content-Type', asset.mimeType);
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.setHeader('Vary', 'Cookie, Authorization');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.send(Buffer.from(buf));
 });

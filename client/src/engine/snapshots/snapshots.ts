@@ -20,6 +20,7 @@ export async function captureSnapshot(params: {
   uiState: SnapshotUiState;
   transient: SnapshotTransientState;
   syncRemote?: boolean;
+  keepalive?: boolean;
 }): Promise<void> {
   const store = useEngineStore.getState();
   if (!store.user) return;
@@ -51,6 +52,7 @@ export async function captureSnapshot(params: {
     try {
       await apiFetch('/api/snapshots', {
         method: 'PUT',
+        keepalive: Boolean(params.keepalive),
         body: JSON.stringify({
           deviceId: snapshot.deviceId,
           deviceLabel: snapshot.deviceLabel,

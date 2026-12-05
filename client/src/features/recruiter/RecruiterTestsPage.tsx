@@ -8,6 +8,7 @@ import {
   getAllLocalSnapshots,
   type RemoteResumeCandidate,
 } from '@/engine/snapshots/snapshots';
+import { idbGetMeta, idbSetMeta } from '@/engine/store/idb';
 import { useEngineStore } from '@/engine/store/useEngineStore';
 import { subscribeSocketEvents } from '@/engine/sync/socketClient';
 import { DiagramImage } from '@/components/DiagramImage';
@@ -74,14 +75,31 @@ export function RecruiterTestsPage() {
   const loadTests = useCallback(async () => {
     setError(null);
     try {
-      const [data, remoteResume] = await Promise.all([
-        apiFetch<{ tests: RecruiterTest[] }>('/api/recruiter/tests'),
-        fetchResumeCandidate(),
-      ]);
-      setTests(data.tests);
-      if (remoteResume?.snapshot.workflow === 'test_builder') {
-        setResumeDraft(remoteResume);
+      if (navigator.onLine) {
+        const [data, remoteResume] = await Promise.all([
+          apiFetch<{ tests: RecruiterTest[] }>('/api/recruiter/tests'),
+          fetchResumeCandidate(),
+        ]);
+        setTests(data.tests);
+        await idbSetMeta('cachedRecruiterTests', data.tests);
+        if (remoteResume?.snapshot.workflow === 'test_builder') {
+          setResumeDraft(remoteResume);
+        } else {
+          const locals = await getAllLocalSnapshots();
+          const localBuilder = locals.find((s) => s.workflow === 'test_builder');
+          setResumeDraft(
+            localBuilder
+              ? {
+                  snapshot: localBuilder,
+                  fromOtherDevice: localBuilder.deviceId !== deviceId,
+                  attemptMeta: null,
+                }
+              : null
+          );
+        }
       } else {
+        const cached = await idbGetMeta<RecruiterTest[]>('cachedRecruiterTests');
+        setTests(cached ?? []);
         const locals = await getAllLocalSnapshots();
         const localBuilder = locals.find((s) => s.workflow === 'test_builder');
         setResumeDraft(
@@ -95,7 +113,12 @@ export function RecruiterTestsPage() {
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load tests');
+      const cached = await idbGetMeta<RecruiterTest[]>('cachedRecruiterTests');
+      if (cached && cached.length > 0) {
+        setTests(cached);
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load tests');
+      }
     } finally {
       setLoading(false);
     }

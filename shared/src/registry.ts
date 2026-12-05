@@ -13,6 +13,13 @@ export interface FieldPolicyRule {
  * Prevents client and server from ever disagreeing on conflict semantics.
  */
 export const FIELD_POLICY_REGISTRY: FieldPolicyRule[] = [
+  // Candidate UI preference that syncs cleanly across devices without triggering conflict dialogs
+  {
+    entityType: 'candidate_details',
+    exactKey: 'homeFilter',
+    policy: 'active-device-wins',
+    label: 'Assessment list filter',
+  },
   // Candidate profile / pre-test confirmation details
   {
     entityType: 'candidate_details',
@@ -83,6 +90,7 @@ export function getFieldLabel(entityType: EntityType, fieldKey: string): string 
       name: 'Full name',
       college: 'College / University',
       branch: 'Branch / Specialization',
+      homeFilter: 'Assessment list filter',
     };
     return labels[fieldKey] ?? fieldKey;
   }

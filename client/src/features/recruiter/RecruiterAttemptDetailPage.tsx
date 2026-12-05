@@ -17,6 +17,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { countWords } from '@savepoint/shared';
 import { apiFetch } from '@/engine/api';
 import { formatDuration } from '@/lib/utils';
 import { Badge, Card } from '@/components/ui/card';
@@ -435,6 +436,19 @@ export function RecruiterAttemptDetailPage() {
                       return false;
                     })();
                     const isAutoGradable = q.type !== 'SHORT_TEXT';
+                    const wordCount = q.type === 'SHORT_TEXT' ? countWords(val ?? '') : 0;
+                    const underMinWords =
+                      q.type === 'SHORT_TEXT' &&
+                      Boolean(val) &&
+                      q.minWords !== null &&
+                      q.minWords !== undefined &&
+                      wordCount < q.minWords;
+                    const overMaxWords =
+                      q.type === 'SHORT_TEXT' &&
+                      Boolean(val) &&
+                      q.maxWords !== null &&
+                      q.maxWords !== undefined &&
+                      wordCount > q.maxWords;
                     const isIncluded =
                       field?.flagOverride === 'INCLUDED' ||
                       (!field?.isFlagged && field?.flagOverride !== 'EXCLUDED');
@@ -451,6 +465,22 @@ export function RecruiterAttemptDetailPage() {
                             {q.difficulty ? ` · ${q.difficulty}` : ''} · {q.marks}m
                           </span>
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {q.type === 'SHORT_TEXT' && val && (
+                              <Badge
+                                tone={
+                                  underMinWords || overMaxWords
+                                    ? 'attention'
+                                    : 'neutral'
+                                }
+                              >
+                                {wordCount}w
+                                {underMinWords
+                                  ? ` (min ${q.minWords})`
+                                  : overMaxWords
+                                    ? ` (max ${q.maxWords})`
+                                    : ''}
+                              </Badge>
+                            )}
                             {field?.isFlagged && (
                               <Badge tone="offline">
                                 Flagged ({field.flagReason || 'late'})

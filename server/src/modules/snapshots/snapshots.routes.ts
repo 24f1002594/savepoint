@@ -20,7 +20,14 @@ snapshotsRouter.put('/snapshots', requireAuth, async (req: AuthedRequest, res) =
     parsed.data;
 
   const snapshot = await prisma.sessionSnapshot.upsert({
-    where: { userId_deviceId: { userId, deviceId } },
+    where: {
+      userId_deviceId_workflow_entityId: {
+        userId,
+        deviceId,
+        workflow,
+        entityId,
+      },
+    },
     create: {
       userId,
       deviceId,
@@ -33,8 +40,6 @@ snapshotsRouter.put('/snapshots', requireAuth, async (req: AuthedRequest, res) =
     },
     update: {
       deviceLabel: deviceLabel || undefined,
-      workflow,
-      entityId,
       step,
       uiState: uiState as Prisma.InputJsonValue,
       transient: transient as Prisma.InputJsonValue,
@@ -62,88 +67,116 @@ snapshotsRouter.get('/snapshots/latest', requireAuth, async (req: AuthedRequest,
     orderBy: { updatedAt: 'desc' },
   });
 
-  // Prefer newest snapshot from a DIFFERENT device; fall back to same device if none
-  const otherDeviceSnapshot = snapshots.find((s) => s.deviceId !== currentDeviceId) ?? null;
-  const latest = otherDeviceSnapshot ?? snapshots[0] ?? null;
-
-  if (!latest) {
+  if (snapshots.length === 0) {
     res.json({ resumeCandidate: null, snapshots });
     return;
   }
 
-  let attemptMeta: {
-    id: string;
-    status: string;
-    deadlineAt: string;
-    activeDeviceId: string;
-    sessionEpoch: number;
-    testTitle: string;
-    totalQuestions: number;
-  } | null = null;
-
-  if (latest.workflow === 'attempt' && latest.entityId) {
-    const attempt = await prisma.attempt.findUnique({
-      where: { id: latest.entityId },
-      include: {
-        test: {
-          select: {
-            title: true,
-            status: true,
-            _count: { select: { questions: true } },
-          },
-        },
-      },
-    });
-    if (attempt && attempt.status === 'IN_PROGRESS') {
-      attemptMeta = {
-        id: attempt.id,
-        status: attempt.status,
-        deadlineAt: attempt.deadlineAt.toISOString(),
-        activeDeviceId: attempt.activeDeviceId,
-        sessionEpoch: attempt.sessionEpoch,
-        testTitle: attempt.test.title,
-        totalQuestions: attempt.test._count.questions,
-      };
-    }
-  }
+  // Prioritize active workflows (in-progress attempts > builder drafts > pre-test confirmations),
+  // preferring snapshots originated on another device within each tier.
+  const workflowPriority: Record<string, number> = {
+    attempt: 0,
+    test_builder: 1,
+    pre_test: 2,
+  };
+  const prioritized = [...snapshots].sort((a, b) => {
+    const pDiff =
+      (workflowPriority[a.workflow] ?? 9) - (workflowPriority[b.workflow] ?? 9);
+    if (pDiff !== 0) return pDiff;
+    const aOther = a.deviceId !== currentDeviceId ? 0 : 1;
+    const bOther = b.deviceId !== currentDeviceId ? 0 : 1;
+    if (aOther !== bOther) return aOther - bOther;
+    return b.updatedAt.getTime() - a.updatedAt.getTime();
+  });
 
   let resumeCandidate: {
-    snapshot: typeof latest;
+    snapshot: (typeof snapshots)[number];
     fromOtherDevice: boolean;
-    attemptMeta: typeof attemptMeta;
-  } | null = {
-    snapshot: latest,
-    fromOtherDevice: latest.deviceId !== currentDeviceId,
-    attemptMeta,
-  };
+    attemptMeta: {
+      id: string;
+      status: string;
+      deadlineAt: string;
+      activeDeviceId: string;
+      sessionEpoch: number;
+      testTitle: string;
+      totalQuestions: number;
+    } | null;
+  } | null = null;
 
-  if (latest.workflow === 'attempt' && !attemptMeta) {
-    resumeCandidate = null;
-  } else if (latest.workflow === 'pre_test' && latest.entityId) {
-    const test = await prisma.test.findUnique({
-      where: { id: latest.entityId },
-      select: {
-        status: true,
-        windowEnd: true,
-        attempts: {
-          where: { candidateId: userId },
-          orderBy: { createdAt: 'desc' },
-          take: 1,
-          select: { status: true },
+  for (const candidate of prioritized) {
+    if (candidate.workflow === 'attempt' && candidate.entityId) {
+      const attempt = await prisma.attempt.findUnique({
+        where: { id: candidate.entityId },
+        include: {
+          test: {
+            select: {
+              title: true,
+              status: true,
+              _count: { select: { questions: true } },
+            },
+          },
         },
-      },
-    });
-    const existingStatus = test?.attempts[0]?.status;
-    if (
-      !test ||
-      test.status !== 'PUBLISHED' ||
-      test.windowEnd.getTime() < Date.now() ||
-      existingStatus === 'IN_PROGRESS'
-    ) {
-      await prisma.sessionSnapshot.deleteMany({
-        where: { userId, workflow: 'pre_test', entityId: latest.entityId },
       });
-      resumeCandidate = null;
+      if (attempt && attempt.candidateId === userId && attempt.status === 'IN_PROGRESS') {
+        resumeCandidate = {
+          snapshot: candidate,
+          fromOtherDevice: candidate.deviceId !== currentDeviceId,
+          attemptMeta: {
+            id: attempt.id,
+            status: attempt.status,
+            deadlineAt: attempt.deadlineAt.toISOString(),
+            activeDeviceId: attempt.activeDeviceId,
+            sessionEpoch: attempt.sessionEpoch,
+            testTitle: attempt.test.title,
+            totalQuestions: attempt.test._count.questions,
+          },
+        };
+        break;
+      }
+      continue;
+    }
+
+    if (candidate.workflow === 'test_builder' && candidate.entityId) {
+      resumeCandidate = {
+        snapshot: candidate,
+        fromOtherDevice: candidate.deviceId !== currentDeviceId,
+        attemptMeta: null,
+      };
+      break;
+    }
+
+    if (candidate.workflow === 'pre_test' && candidate.entityId) {
+      const test = await prisma.test.findUnique({
+        where: { id: candidate.entityId },
+        select: {
+          status: true,
+          windowEnd: true,
+          attempts: {
+            where: { candidateId: userId },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { status: true },
+          },
+        },
+      });
+      const existingStatus = test?.attempts[0]?.status;
+      if (
+        !test ||
+        test.status !== 'PUBLISHED' ||
+        test.windowEnd.getTime() < Date.now() ||
+        existingStatus === 'IN_PROGRESS'
+      ) {
+        await prisma.sessionSnapshot.deleteMany({
+          where: { userId, workflow: 'pre_test', entityId: candidate.entityId },
+        });
+        continue;
+      }
+      resumeCandidate = {
+        snapshot: candidate,
+        fromOtherDevice: candidate.deviceId !== currentDeviceId,
+        attemptMeta: null,
+      };
+      break;
     }
   }
 

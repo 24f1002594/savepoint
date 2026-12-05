@@ -86,6 +86,7 @@ export interface SnapshotUiState {
   cursorEnd?: number;
   navigatorOpen?: boolean;
   activeTab?: string;
+  viewStyle?: 'paged' | 'list';
 }
 
 export interface SnapshotTransientState {

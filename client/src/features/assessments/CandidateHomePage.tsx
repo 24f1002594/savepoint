@@ -10,6 +10,10 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/engine/api';
 import {
+  enqueueFieldChange,
+  hydrateEntitiesFromServer,
+} from '@/engine/outbox/outbox';
+import {
   fetchResumeCandidate,
   getAllLocalSnapshots,
   type RemoteResumeCandidate,
@@ -115,6 +119,18 @@ export function CandidateHomePage() {
     } catch {
       // Ignore storage error
     }
+    if (user?.id) {
+      enqueueFieldChange(
+        {
+          entityType: 'candidate_details',
+          entityId: user.id,
+          fieldKey: 'homeFilter',
+          value: next,
+          epoch: 1,
+        },
+        true
+      );
+    }
   };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -124,10 +140,38 @@ export function CandidateHomePage() {
     setActiveSession({ workflow: 'home', entityId: null, step: 0 });
     try {
       if (online) {
-        const [testsRes, remoteResume] = await Promise.all([
+        const [testsRes, remoteResume, prefRes] = await Promise.all([
           apiFetch<{ tests: CandidateTestItem[] }>('/api/tests'),
           fetchResumeCandidate(),
+          user?.id
+            ? apiFetch<{
+                fields: Array<{ fieldKey: string; value: unknown; version: number }>;
+              }>(`/api/entities/candidate_details/${encodeURIComponent(user.id)}`).catch(
+                () => ({ fields: [] })
+              )
+            : Promise.resolve({ fields: [] }),
         ]);
+        if (user?.id && prefRes.fields.length > 0) {
+          const prefMap = await hydrateEntitiesFromServer(
+            'candidate_details',
+            user.id,
+            prefRes.fields
+          );
+          const syncedFilter = prefMap.homeFilter?.value;
+          if (
+            syncedFilter === 'all' ||
+            syncedFilter === 'available' ||
+            syncedFilter === 'in_progress' ||
+            syncedFilter === 'completed'
+          ) {
+            setFilter(syncedFilter);
+            try {
+              localStorage.setItem(`savepoint-home-filter:${user.id}`, syncedFilter);
+            } catch {
+              // Ignore storage error
+            }
+          }
+        }
         setTests(testsRes.tests);
         await idbSetMeta('cachedTests', testsRes.tests);
         if (remoteResume) {

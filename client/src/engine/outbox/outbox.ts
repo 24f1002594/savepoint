@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import type {
   ConflictRecordDTO,
   EntityType,
@@ -8,10 +9,13 @@ import {
   entityCompositeKey,
   getDB,
   idbDeleteOutbox,
+  idbDeleteSnapshot,
   idbGetEntityFields,
+  idbGetMeta,
   idbGetOutbox,
   idbPutEntityField,
   idbPutOutbox,
+  idbSetMeta,
   type OutboxEntry,
 } from '@/engine/store/idb';
 import { useEngineStore } from '@/engine/store/useEngineStore';
@@ -242,6 +246,85 @@ export async function refreshConflicts(): Promise<ConflictRecordDTO[]> {
   }
 }
 
+const PENDING_SUBMITS_META_KEY = 'pendingAttemptSubmits';
+
+interface PendingSubmitRecord {
+  attemptId: string;
+  deviceId: string;
+  queuedAt: number;
+}
+
+export async function getPendingSubmits(): Promise<PendingSubmitRecord[]> {
+  try {
+    return (await idbGetMeta<PendingSubmitRecord[]>(PENDING_SUBMITS_META_KEY)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function hasPendingAttemptSubmit(attemptId: string): Promise<boolean> {
+  const list = await getPendingSubmits();
+  return list.some((s) => s.attemptId === attemptId);
+}
+
+export async function queueAttemptSubmit(
+  attemptId: string,
+  deviceId: string
+): Promise<void> {
+  const list = await getPendingSubmits();
+  if (!list.some((s) => s.attemptId === attemptId)) {
+    list.push({ attemptId, deviceId, queuedAt: Date.now() });
+    await idbSetMeta(PENDING_SUBMITS_META_KEY, list);
+  }
+}
+
+async function clearPendingSubmit(attemptId: string): Promise<void> {
+  const list = await getPendingSubmits();
+  const filtered = list.filter((s) => s.attemptId !== attemptId);
+  await idbSetMeta(PENDING_SUBMITS_META_KEY, filtered);
+}
+
+async function processPendingSubmits(): Promise<void> {
+  const pending = await getPendingSubmits();
+  if (pending.length === 0) return;
+
+  for (const item of pending) {
+    try {
+      await apiFetch(`/api/attempts/${item.attemptId}/submit`, {
+        method: 'POST',
+        body: JSON.stringify({ deviceId: item.deviceId }),
+      });
+      await clearPendingSubmit(item.attemptId);
+      await idbDeleteSnapshot(`attempt:${item.attemptId}`);
+      try {
+        await apiFetch(`/api/snapshots?entityId=${encodeURIComponent(item.attemptId)}`, {
+          method: 'DELETE',
+        });
+      } catch {
+        // Non-fatal
+      }
+      toast.success('Queued offline assessment submitted cleanly');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('savepoint:attempt-submitted', {
+            detail: { attemptId: item.attemptId },
+          })
+        );
+      }
+    } catch (err) {
+      // Stop processing if network dropped again; keep remaining intents intact
+      if (!navigator.onLine) break;
+      // If server explicitly rejects because attempt was already closed/submitted, clear intent
+      if (
+        err instanceof Error &&
+        /(submitted|closed|ended|not found)/i.test(err.message)
+      ) {
+        await clearPendingSubmit(item.attemptId);
+      }
+    }
+  }
+}
+
 export async function flushOutbox(): Promise<void> {
   if (flushingPromise) return flushingPromise;
 
@@ -254,6 +337,7 @@ export async function flushOutbox(): Promise<void> {
 
     const queue = await refreshOutboxState();
     if (queue.length === 0) {
+      await processPendingSubmits();
       store.setSyncState(
         store.pendingConflictsCount > 0 ? 'needs_attention' : 'saved'
       );
@@ -337,6 +421,7 @@ export async function flushOutbox(): Promise<void> {
       if (sawConflict) {
         await refreshConflicts();
       }
+      await processPendingSubmits();
 
       const latestState = useEngineStore.getState();
       latestState.setLastSyncAt(Date.now());

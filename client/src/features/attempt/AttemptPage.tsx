@@ -20,7 +20,9 @@ import {
   enqueueFieldChange,
   flushOutbox,
   flushPendingDebounces,
+  hasPendingAttemptSubmit,
   hydrateEntitiesFromServer,
+  queueAttemptSubmit,
 } from '@/engine/outbox/outbox';
 import {
   captureSnapshot,
@@ -158,6 +160,7 @@ export function AttemptPage() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [queuedOfflineSubmit, setQueuedOfflineSubmit] = useState(false);
 
   const [takeoverPrompt, setTakeoverPrompt] = useState<RevalidationResponse | null>(
     null
@@ -180,17 +183,23 @@ export function AttemptPage() {
       stepOverride?: number,
       syncRemote = true,
       viewModeOverride?: 'question' | 'review',
-      viewStyleOverride?: AttemptViewStyle
+      viewStyleOverride?: AttemptViewStyle,
+      keepalive = false
     ) => {
       if (!attemptId || !attempt) return;
       const step = stepOverride ?? currentIdxRef.current;
       const mode = viewModeOverride ?? viewMode;
       const style = viewStyleOverride ?? viewStyle;
       const activeEl = document.activeElement as HTMLElement | null;
-      const isText = activeEl instanceof HTMLTextAreaElement;
+      const isText =
+        activeEl instanceof HTMLTextAreaElement ||
+        (activeEl instanceof HTMLInputElement &&
+          (activeEl.type === 'text' || activeEl.type === 'number'));
       const focusedField =
         activeEl?.id &&
-        (activeEl.id.startsWith('short-answer-') || activeEl.id.startsWith('mcq-opt-'))
+        (activeEl.id.startsWith('short-answer-') ||
+          activeEl.id.startsWith('integer-answer-') ||
+          activeEl.id.startsWith('mcq-opt-'))
           ? activeEl.id
           : undefined;
       const flaggedIds = Object.entries(flags)
@@ -205,10 +214,11 @@ export function AttemptPage() {
           route: `/attempt/${attemptId}`,
           scrollY: window.scrollY,
           focusedField,
-          cursorStart: isText ? activeEl.selectionStart : undefined,
-          cursorEnd: isText ? activeEl.selectionEnd : undefined,
+          cursorStart: isText ? (activeEl.selectionStart ?? undefined) : undefined,
+          cursorEnd: isText ? (activeEl.selectionEnd ?? undefined) : undefined,
           navigatorOpen: mobileNavOpen,
-          activeTab: mode === 'review' ? 'review' : style,
+          activeTab: mode,
+          viewStyle: style,
         },
         transient: {
           testTitle: attempt.test.title,
@@ -219,6 +229,7 @@ export function AttemptPage() {
           unsavedCount: useEngineStore.getState().outboxItems.length,
         },
         syncRemote,
+        keepalive,
       });
     },
     [attemptId, attempt, currentIdx, flags, mobileNavOpen, viewMode, viewStyle]
@@ -301,6 +312,11 @@ export function AttemptPage() {
         setAnswers(nextAnswers);
         setFlags(nextFlags);
 
+        const isPendingSubmit = await hasPendingAttemptSubmit(loadedAttempt.id);
+        if (active && isPendingSubmit) {
+          setQueuedOfflineSubmit(true);
+        }
+
         // Restore newest snapshot context across local IDB and server
         const snap = await resolveLatestSnapshot('attempt', attemptId!);
         if (snap && !restoredOnceRef.current) {
@@ -311,6 +327,9 @@ export function AttemptPage() {
           );
           setCurrentIdx(clampedIdx);
           setActiveSession({ step: clampedIdx });
+          if (snap.uiState.viewStyle === 'list' || snap.uiState.viewStyle === 'paged') {
+            setViewStyle(snap.uiState.viewStyle);
+          }
           if (snap.uiState.activeTab === 'review') {
             setViewMode('review');
           } else if (snap.uiState.activeTab === 'list') {
@@ -319,25 +338,41 @@ export function AttemptPage() {
             setViewStyle('paged');
           }
 
+          const targetScrollY = snap.uiState.scrollY || 0;
           requestAnimationFrame(() => {
-            window.scrollTo(0, snap.uiState.scrollY || 0);
-            const active = document.activeElement;
-            if (active && active !== document.body && active !== document.documentElement) {
+            window.scrollTo(0, targetScrollY);
+            // Re-apply once layout/lazy diagram heights settle if user hasn't scrolled
+            if (targetScrollY > 0) {
+              setTimeout(() => {
+                if (Math.abs(window.scrollY - targetScrollY) > 12) {
+                  window.scrollTo(0, targetScrollY);
+                }
+              }, 90);
+            }
+            const activeEl = document.activeElement;
+            if (activeEl && activeEl !== document.body && activeEl !== document.documentElement) {
               return;
             }
             const focusTarget = snap.uiState.focusedField
               ? document.getElementById(snap.uiState.focusedField)
               : textareaRef.current;
-            if (focusTarget instanceof HTMLTextAreaElement) {
+            if (
+              focusTarget instanceof HTMLTextAreaElement ||
+              focusTarget instanceof HTMLInputElement
+            ) {
               focusTarget.focus();
               if (
                 typeof snap.uiState.cursorStart === 'number' &&
                 typeof snap.uiState.cursorEnd === 'number'
               ) {
-                focusTarget.setSelectionRange(
-                  snap.uiState.cursorStart,
-                  snap.uiState.cursorEnd
-                );
+                try {
+                  focusTarget.setSelectionRange(
+                    snap.uiState.cursorStart,
+                    snap.uiState.cursorEnd
+                  );
+                } catch {
+                  // Some input types do not support selection range
+                }
               }
             } else if (focusTarget instanceof HTMLElement) {
               focusTarget.focus();
@@ -501,25 +536,52 @@ export function AttemptPage() {
     });
   }, [attemptId, attempt, deviceId]);
 
-  // Auto-save snapshot on visibilitychange / pagehide
+  // Auto-save snapshot on visibilitychange / pagehide (keepalive) and throttled scroll
   useEffect(() => {
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         void flushPendingDebounces();
-        saveContextSnapshot(undefined, false);
+        saveContextSnapshot(undefined, navigator.onLine, undefined, undefined, true);
       }
     };
     const handlePageHide = () => {
       void flushPendingDebounces();
-      saveContextSnapshot(undefined, false);
+      saveContextSnapshot(undefined, navigator.onLine, undefined, undefined, true);
+    };
+    let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleScroll = () => {
+      if (scrollTimer) return;
+      scrollTimer = setTimeout(() => {
+        scrollTimer = null;
+        saveContextSnapshot(undefined, false);
+      }, 350);
     };
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('scroll', handleScroll);
+      if (scrollTimer) clearTimeout(scrollTimer);
     };
   }, [saveContextSnapshot]);
+
+  // Navigate automatically once an offline-queued submission completes on reconnect
+  useEffect(() => {
+    if (!attemptId) return;
+    const onSubmitted = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ attemptId?: string }>).detail;
+      if (detail?.attemptId === attemptId) {
+        setQueuedOfflineSubmit(false);
+        navigate(`/result/${attemptId}`);
+      }
+    };
+    window.addEventListener('savepoint:attempt-submitted', onSubmitted);
+    return () => {
+      window.removeEventListener('savepoint:attempt-submitted', onSubmitted);
+    };
+  }, [attemptId, navigate]);
 
   // Tick offline used progress live while offline; send server heartbeat when online
   useEffect(() => {
@@ -673,6 +735,15 @@ export function AttemptPage() {
     setSubmitting(true);
     try {
       await flushPendingDebounces();
+      if (!navigator.onLine) {
+        await queueAttemptSubmit(attemptId, deviceId);
+        setQueuedOfflineSubmit(true);
+        setSubmitConfirmOpen(false);
+        toast.info(
+          'Submission queued offline. Your answers will automatically submit when connection returns.'
+        );
+        return;
+      }
       await flushOutbox();
       await apiFetch(`/api/attempts/${attemptId}/submit`, {
         method: 'POST',
@@ -683,11 +754,20 @@ export function AttemptPage() {
       setSubmitConfirmOpen(false);
       navigate(`/result/${attemptId}`);
     } catch (err) {
-      toast.error(
-        err instanceof Error
-          ? err.message
-          : 'Submission failed. Your answers are saved locally.'
-      );
+      if (!navigator.onLine) {
+        await queueAttemptSubmit(attemptId, deviceId);
+        setQueuedOfflineSubmit(true);
+        setSubmitConfirmOpen(false);
+        toast.info(
+          'Connection dropped during submit. Submission is queued and will auto-complete on reconnect.'
+        );
+      } else {
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : 'Submission failed. Your answers are saved locally.'
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -759,6 +839,36 @@ export function AttemptPage() {
 
   const unansweredCount = navItems.filter((n) => !n.answered).length;
   const flaggedCount = navItems.filter((n) => n.flagged).length;
+  const validationWarnings = useMemo(() => {
+    const warnings: Array<{ index: number; order: number; message: string }> = [];
+    questions.forEach((q, idx) => {
+      const val = (answers[q.id] ?? '').trim();
+      if (!val) return;
+      if (q.type === 'INTEGER' && !/^-?\d+$/.test(val)) {
+        warnings.push({
+          index: idx,
+          order: q.order,
+          message: `Q${q.order}: invalid integer format ("${val}")`,
+        });
+      } else if (q.type === 'SHORT_TEXT') {
+        const wc = countWords(val);
+        if (q.minWords !== null && q.minWords !== undefined && wc < q.minWords) {
+          warnings.push({
+            index: idx,
+            order: q.order,
+            message: `Q${q.order}: ${wc} words (minimum ${q.minWords})`,
+          });
+        } else if (q.maxWords !== null && q.maxWords !== undefined && wc > q.maxWords) {
+          warnings.push({
+            index: idx,
+            order: q.order,
+            message: `Q${q.order}: ${wc} words (exceeds ${q.maxWords} max)`,
+          });
+        }
+      }
+    });
+    return warnings;
+  }, [questions, answers]);
   const offlineBudgetExhausted = offlineUsedMs >= offlineBudgetSec * 1000;
 
   if (loading) {
@@ -1264,6 +1374,19 @@ export function AttemptPage() {
           </div>
         </div>
 
+        {queuedOfflineSubmit && (
+          <div
+            role="status"
+            data-testid="queued-submit-banner"
+            className="border-t border-state-attention-fg/20 bg-state-attention-bg px-3 sm:px-4 py-2 text-center text-[12px] sm:text-[13px] font-medium text-state-attention-fg flex items-center justify-center gap-2"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>
+              Submission queued offline — will automatically finalize and redirect as soon as connection returns.
+            </span>
+          </div>
+        )}
+
         {!online && (
           <div
             role="status"
@@ -1439,11 +1562,38 @@ export function AttemptPage() {
         <DialogContent>
           <DialogTitle>Submit assessment?</DialogTitle>
           <DialogDescription>
-            Once submitted, your attempt is frozen and scored on the server.
+            {online
+              ? 'Once submitted, your attempt is frozen and scored on the server.'
+              : 'You are currently offline. Confirming now queues your submission and auto-submits when connection returns.'}
             {unansweredCount > 0
               ? ` You still have ${unansweredCount} unanswered ${unansweredCount === 1 ? 'question' : 'questions'}.`
               : ' All questions have been answered.'}
           </DialogDescription>
+          {validationWarnings.length > 0 && (
+            <div
+              data-testid="submit-validation-warnings"
+              className="mt-4 rounded-control border border-state-attention-fg/30 bg-state-attention-bg p-3 text-[12px] sm:text-[13px] text-state-attention-fg space-y-1.5"
+            >
+              <p className="font-semibold">Response checks ({validationWarnings.length})</p>
+              <ul className="space-y-1">
+                {validationWarnings.map((w) => (
+                  <li key={w.order} className="flex items-center justify-between gap-2">
+                    <span>{w.message}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubmitConfirmOpen(false);
+                        selectQuestion(w.index);
+                      }}
+                      className="underline font-medium shrink-0 cursor-pointer"
+                    >
+                      Fix
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="mt-6 flex justify-end gap-3">
             <Button
               variant="secondary"
@@ -1456,7 +1606,11 @@ export function AttemptPage() {
               onClick={() => void handleSubmit()}
               data-testid="confirm-submit-btn"
             >
-              {submitting ? 'Submitting…' : 'Confirm & submit'}
+              {submitting
+                ? 'Submitting…'
+                : online
+                  ? 'Confirm & submit'
+                  : 'Queue offline submission'}
             </Button>
           </div>
         </DialogContent>
