@@ -48,6 +48,11 @@ const DesignSystemPage = lazy(() =>
     default: m.DesignSystemPage,
   }))
 );
+const JudgeDemoPage = lazy(() =>
+  import('@/features/docs/JudgeDemoPage').then((m) => ({
+    default: m.JudgeDemoPage,
+  }))
+);
 
 class ErrorBoundary extends Component<
   { children: ReactNode },
@@ -283,6 +288,7 @@ export function App() {
                 }
               />
               <Route path="/docs/design" element={<DesignSystemPage />} />
+              <Route path="/demo" element={<JudgeDemoPage />} />
 
               <Route
                 path="*"

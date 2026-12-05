@@ -134,3 +134,19 @@ export const authRateLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many authentication attempts. Try again shortly.' },
 });
+
+export const apiWriteRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 240,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Rate limit exceeded for sync writes. Slow down briefly.' },
+});
+
+export const mediaUploadRateLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many image uploads. Try again in a few minutes.' },
+});

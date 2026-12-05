@@ -20,7 +20,7 @@ SavePoint is a hiring assessment platform built on a deterministic **StateSync E
   - `active-device-wins` (attempt answers & flags) → current `session_epoch` takes precedence; stale offline edits are preserved in `conflicts` + `ops_log` with a plain-language explanation.
   - `server-authoritative` (`deadline_at`, `status`, `score`) → server always wins.
 - **Recruiter Suite & Audit Timeline:** Lazy-loaded Linear-inspired dashboard with a resumable 4-step test builder, live **Extend** and **End Test** controls, attempts table, and a vertical **Audit Event Timeline** (`STARTED`, `OFFLINE_END`, `TAKEOVER`, `LATE_ANSWER_FLAGGED`, `EXTENDED`, `ENDED`, `SUBMITTED`).
-- **Live State Inspector (`Ctrl + .`):** Geist Mono drawer showing live workflow, step, device ID, `session_epoch`, pending outbox queue, measured clock offset, offline allowance, and sync metrics.
+- **Live State Inspector (`Ctrl + .`) & Judge Simulator (`/demo`):** Geist Mono drawer showing live workflow, step, device ID, `session_epoch`, pending outbox queue, measured clock offset, offline allowance, and sync metrics, plus a built-in side-by-side **Two-Device Split-Screen Simulator** (`/demo`) with isolated virtual devices and offline switches.
 
 ---
 

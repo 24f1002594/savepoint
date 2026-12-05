@@ -159,10 +159,15 @@ test.describe('Part 7: Assessment Module, Diagrams, Multi-Type Scoring & Validat
     // Q1: verify technical architecture diagram loads cleanly and answer Single Choice
     const diagramImg = page.locator('img[alt*="StateSync"]').first();
     await expect(diagramImg).toBeVisible();
-    const imgLoaded = await diagramImg.evaluate(
-      (el) => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0
-    );
-    expect(imgLoaded).toBe(true);
+    await expect
+      .poll(
+        () =>
+          diagramImg.evaluate(
+            (el) => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0
+          ),
+        { timeout: 10_000 }
+      )
+      .toBe(true);
     await page.getByRole('radio').first().click();
 
     // Q8: Multi-Select MCQ (select all 3 correct checkboxes -> +3 marks)

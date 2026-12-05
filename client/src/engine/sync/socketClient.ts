@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { measureClockOffset } from '@/engine/clock/clock';
+import { getSimSlot, measureClockOffset } from '@/engine/clock/clock';
 import { flushOutbox, refreshConflicts, resetOfflineWatermark } from '@/engine/outbox/outbox';
 import { entityCompositeKey, idbPutEntityField } from '@/engine/store/idb';
 import { useEngineStore } from '@/engine/store/useEngineStore';
@@ -164,12 +164,30 @@ export function useOnlineLifecycle() {
       useEngineStore.getState().setOnline(false);
     };
 
+    const handleSimMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data && ev.data.type === 'savepoint:sim-offline') {
+        const offline = Boolean(ev.data.offline);
+        (window as unknown as { __savepointSimOffline?: boolean }).__savepointSimOffline =
+          offline;
+        if (offline) {
+          disconnectSocket();
+          useEngineStore.getState().setOnline(false);
+          useEngineStore.getState().setSyncState('offline');
+        } else {
+          void handleOnline();
+        }
+      }
+    };
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('message', handleSimMessage);
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('message', handleSimMessage);
     };
   }, []);
 }
@@ -184,7 +202,10 @@ export function useTabGuard(channelKey: string | null): boolean {
     }
 
     const tabId = crypto.randomUUID();
-    const channel = new BroadcastChannel(`savepoint-tab-${channelKey}`);
+    const slot = getSimSlot();
+    const channel = new BroadcastChannel(
+      `savepoint-tab-${slot ?? 'default'}-${channelKey}`
+    );
 
     channel.onmessage = (event) => {
       const msg = event.data as { type: string; tabId: string };

@@ -7,7 +7,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { initSocketServer } from './sync/socket.js';
-import { authRouter } from './modules/auth/auth.routes.js';
+import { authRouter, cleanupExpiredRefreshSessions } from './modules/auth/auth.routes.js';
 import { testsRouter } from './modules/tests/tests.routes.js';
 import { attemptsRouter } from './modules/attempts/attempts.routes.js';
 import { opsRouter } from './modules/entities/ops.routes.js';
@@ -138,10 +138,13 @@ getJwtSecret();
 
 initSocketServer(httpServer, isAllowedOrigin);
 
-// Periodically expire abandoned attempts whose deadline + grace window has passed
+// Periodically expire abandoned attempts and prune old refresh sessions
 const expiryInterval = setInterval(() => {
   void expireOverdueAttempts().catch((err) => {
     console.error('[SavePoint Expiry Sweeper]', err);
+  });
+  void cleanupExpiredRefreshSessions().catch((err) => {
+    console.error('[SavePoint Session Cleaner]', err);
   });
 }, 30_000);
 expiryInterval.unref();

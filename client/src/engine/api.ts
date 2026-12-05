@@ -30,11 +30,20 @@ async function tryRefreshToken(): Promise<string | null> {
   }
 }
 
+export function isEffectivelyOnline(): boolean {
+  if (typeof window === 'undefined') return true;
+  if (!navigator.onLine) return false;
+  return !(window as unknown as { __savepointSimOffline?: boolean }).__savepointSimOffline;
+}
+
 export async function apiFetch<T>(
   url: string,
   options: RequestInit = {},
   retryOn401 = true
 ): Promise<T> {
+  if (!isEffectivelyOnline()) {
+    throw new ApiError(0, 'Simulated device offline');
+  }
   let token = useEngineStore.getState().token;
   if (!token && retryOn401 && !url.startsWith('/api/auth/login') && !url.startsWith('/api/auth/demo-login')) {
     token = await tryRefreshToken();

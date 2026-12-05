@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { RefreshCw, Search } from 'lucide-react';
-import { apiFetch } from '@/engine/api';
+import { apiFetch, isEffectivelyOnline } from '@/engine/api';
 import { idbGetMeta, idbSetMeta } from '@/engine/store/idb';
 import { formatDuration } from '@/lib/utils';
 import { Badge, Card } from '@/components/ui/card';
@@ -42,7 +42,7 @@ export function RecruiterAttemptsPage() {
     setError(null);
     const cacheKey = `cachedRecruiterAttempts:${testIdFilter || 'all'}`;
     try {
-      if (navigator.onLine) {
+      if (isEffectivelyOnline()) {
         const url = testIdFilter
           ? `/api/recruiter/attempts?testId=${encodeURIComponent(testIdFilter)}`
           : '/api/recruiter/attempts';

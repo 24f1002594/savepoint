@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, FileText, Flag } from 'lucide-react';
-import { apiFetch } from '@/engine/api';
+import { apiFetch, isEffectivelyOnline } from '@/engine/api';
+import { idbGetMeta, idbSetMeta } from '@/engine/store/idb';
 import { AppHeader } from '@/components/AppHeader';
 import { Badge, Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -60,18 +61,31 @@ export function ResultPage() {
   useEffect(() => {
     if (!attemptId) return;
     let active = true;
-    apiFetch<ResultAttemptData>(`/api/attempts/${attemptId}`)
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .catch((err) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'Unable to load result');
+    const cacheKey = `cachedResult:${attemptId}`;
+    async function load() {
+      try {
+        if (isEffectivelyOnline()) {
+          const res = await apiFetch<ResultAttemptData>(`/api/attempts/${attemptId}`);
+          await idbSetMeta(cacheKey, res);
+          if (active) setData(res);
+        } else {
+          const cached = await idbGetMeta<ResultAttemptData>(cacheKey);
+          if (active) {
+            if (cached) setData(cached);
+            else setError('Result details are not cached locally for offline viewing.');
+          }
         }
-      })
-      .finally(() => {
+      } catch (err) {
+        const cached = await idbGetMeta<ResultAttemptData>(cacheKey);
+        if (active) {
+          if (cached) setData(cached);
+          else setError(err instanceof Error ? err.message : 'Unable to load result');
+        }
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    }
+    void load();
     return () => {
       active = false;
     };

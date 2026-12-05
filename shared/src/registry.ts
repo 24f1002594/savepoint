@@ -27,6 +27,13 @@ export const FIELD_POLICY_REGISTRY: FieldPolicyRule[] = [
     policy: 'user-resolves',
     label: 'Candidate details',
   },
+  // Recruiter test builder question ordering unions non-deleted questions safely
+  {
+    entityType: 'test_draft',
+    exactKey: 'questionOrder',
+    policy: 'active-device-wins',
+    label: 'Question ordering',
+  },
   // Recruiter test builder drafts
   {
     entityType: 'test_draft',

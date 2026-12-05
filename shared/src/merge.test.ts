@@ -11,7 +11,10 @@ describe('Field Policy Registry', () => {
   it('assigns user-resolves to candidate details and test builder drafts', () => {
     expect(getFieldPolicy('candidate_details', 'name')).toBe('user-resolves');
     expect(getFieldPolicy('candidate_details', 'college')).toBe('user-resolves');
+    expect(getFieldPolicy('candidate_details', 'homeFilter')).toBe('active-device-wins');
     expect(getFieldPolicy('test_draft', 'title')).toBe('user-resolves');
+    expect(getFieldPolicy('test_draft', 'question.q_123')).toBe('user-resolves');
+    expect(getFieldPolicy('test_draft', 'questionOrder')).toBe('active-device-wins');
   });
 
   it('assigns active-device-wins to attempt answers and flags', () => {

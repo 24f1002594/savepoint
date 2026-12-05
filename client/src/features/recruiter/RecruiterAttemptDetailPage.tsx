@@ -18,7 +18,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { countWords } from '@savepoint/shared';
-import { apiFetch } from '@/engine/api';
+import { apiFetch, isEffectivelyOnline } from '@/engine/api';
+import { idbGetMeta, idbSetMeta } from '@/engine/store/idb';
 import { formatDuration } from '@/lib/utils';
 import { Badge, Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -171,10 +172,8 @@ export function RecruiterAttemptDetailPage() {
 
   const loadDetail = useCallback(async () => {
     if (!attemptId) return;
-    try {
-      const res = await apiFetch<AttemptDetailData>(
-        `/api/recruiter/attempts/${attemptId}`
-      );
+    const cacheKey = `cachedRecruiterAttempt:${attemptId}`;
+    const hydrateState = (res: AttemptDetailData) => {
       setData(res);
       const initialGrades: Record<string, { score: string; note: string }> = {};
       for (const q of res.attempt.test.questions) {
@@ -190,8 +189,30 @@ export function RecruiterAttemptDetailPage() {
         }
       }
       setGradeInputs(initialGrades);
+    };
+
+    try {
+      if (isEffectivelyOnline()) {
+        const res = await apiFetch<AttemptDetailData>(
+          `/api/recruiter/attempts/${attemptId}`
+        );
+        await idbSetMeta(cacheKey, res);
+        hydrateState(res);
+      } else {
+        const cached = await idbGetMeta<AttemptDetailData>(cacheKey);
+        if (cached) {
+          hydrateState(cached);
+        } else {
+          setError('Submission details are not cached locally for offline viewing.');
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load attempt');
+      const cached = await idbGetMeta<AttemptDetailData>(cacheKey);
+      if (cached) {
+        hydrateState(cached);
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load attempt');
+      }
     } finally {
       setLoading(false);
     }

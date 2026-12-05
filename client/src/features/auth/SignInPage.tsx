@@ -329,6 +329,16 @@ export function SignInPage() {
                   </button>
                 </>
               )}
+              <div className="mt-2 pt-2 border-t border-border/60">
+                <button
+                  type="button"
+                  onClick={() => navigate('/demo')}
+                  className="text-[12px] text-text-3 hover:text-accent hover:underline cursor-pointer"
+                  data-testid="open-judge-demo-btn"
+                >
+                  Open Two-Device Split Simulator (/demo)
+                </button>
+              </div>
             </div>
           </Card>
         </div>

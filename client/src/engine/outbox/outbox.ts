@@ -4,7 +4,7 @@ import type {
   EntityType,
   OpBatchResult,
 } from '@savepoint/shared';
-import { apiFetch } from '@/engine/api';
+import { apiFetch, isEffectivelyOnline } from '@/engine/api';
 import {
   entityCompositeKey,
   getDB,
@@ -235,14 +235,22 @@ export async function flushPendingDebounces(): Promise<void> {
 
 export async function refreshConflicts(): Promise<ConflictRecordDTO[]> {
   try {
+    if (!isEffectivelyOnline()) {
+      const cached = (await idbGetMeta<ConflictRecordDTO[]>('cachedConflicts')) ?? [];
+      useEngineStore.getState().setConflicts(cached);
+      return cached;
+    }
     const data = await apiFetch<{
       conflicts: ConflictRecordDTO[];
       pendingCount: number;
     }>('/api/conflicts');
+    await idbSetMeta('cachedConflicts', data.conflicts);
     useEngineStore.getState().setConflicts(data.conflicts);
     return data.conflicts;
   } catch {
-    return [];
+    const cached = (await idbGetMeta<ConflictRecordDTO[]>('cachedConflicts')) ?? [];
+    useEngineStore.getState().setConflicts(cached);
+    return cached;
   }
 }
 
@@ -313,7 +321,7 @@ async function processPendingSubmits(): Promise<void> {
       }
     } catch (err) {
       // Stop processing if network dropped again; keep remaining intents intact
-      if (!navigator.onLine) break;
+      if (!isEffectivelyOnline()) break;
       // If server explicitly rejects because attempt was already closed/submitted, clear intent
       if (
         err instanceof Error &&

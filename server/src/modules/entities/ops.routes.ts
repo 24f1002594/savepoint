@@ -7,7 +7,7 @@ import {
   type OpBatchResult,
 } from '@savepoint/shared';
 import { prisma } from '../../db/prisma.js';
-import { requireAuth, type AuthedRequest } from '../../middleware/auth.js';
+import { apiWriteRateLimiter, requireAuth, type AuthedRequest } from '../../middleware/auth.js';
 import { getIO } from '../../sync/socket.js';
 import {
   expireOverdueAttempts,
@@ -94,7 +94,7 @@ opsRouter.delete(
   }
 );
 
-opsRouter.post('/ops/batch', requireAuth, async (req: AuthedRequest, res) => {
+opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: AuthedRequest, res) => {
   const parsed = opsBatchSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid operations batch' });

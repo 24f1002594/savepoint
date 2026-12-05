@@ -390,3 +390,16 @@ authRouter.post('/logout', async (req, res) => {
   res.clearCookie(MEDIA_COOKIE, { path: '/api/media' });
   res.json({ ok: true });
 });
+
+export async function cleanupExpiredRefreshSessions(): Promise<number> {
+  const revokedCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const res = await prisma.refreshSession.deleteMany({
+    where: {
+      OR: [
+        { expiresAt: { lt: new Date() } },
+        { revokedAt: { lt: revokedCutoff } },
+      ],
+    },
+  });
+  return res.count;
+}

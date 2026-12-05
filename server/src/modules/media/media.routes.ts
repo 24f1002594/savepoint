@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import sharp, { type Metadata } from 'sharp';
 import { prisma } from '../../db/prisma.js';
 import {
+  mediaUploadRateLimiter,
   requireAuth,
   requireRole,
   verifyMediaToken,
@@ -112,6 +113,7 @@ export async function optimizeAndStoreMediaAsset(params: {
 
 mediaRouter.post(
   '/recruiter/media',
+  mediaUploadRateLimiter,
   requireAuth,
   requireRole('RECRUITER'),
   async (req: AuthedRequest, res) => {

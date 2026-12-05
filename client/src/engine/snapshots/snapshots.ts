@@ -3,7 +3,7 @@ import type {
   SnapshotTransientState,
   SnapshotUiState,
 } from '@savepoint/shared';
-import { apiFetch } from '@/engine/api';
+import { apiFetch, isEffectivelyOnline } from '@/engine/api';
 import {
   idbDeleteSnapshot,
   idbGetAllSnapshots,
@@ -88,7 +88,7 @@ export async function deleteLocalSnapshot(
 }
 
 export async function clearRemoteSnapshot(entityId: string): Promise<void> {
-  if (!navigator.onLine || !useEngineStore.getState().token) return;
+  if (!isEffectivelyOnline() || !useEngineStore.getState().token) return;
   try {
     await apiFetch(`/api/snapshots?entityId=${encodeURIComponent(entityId)}`, {
       method: 'DELETE',
@@ -135,7 +135,7 @@ export async function resolveLatestSnapshot(
   const localSnap = await getLocalSnapshot(workflow, entityId);
   const store = useEngineStore.getState();
 
-  if (!navigator.onLine || !store.token) {
+  if (!isEffectivelyOnline() || !store.token) {
     return localSnap ?? null;
   }
 

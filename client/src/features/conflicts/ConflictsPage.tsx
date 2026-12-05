@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Info, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, CloudOff, Info, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { getFieldLabel, type ConflictRecordDTO } from '@savepoint/shared';
 import { apiFetch } from '@/engine/api';
 import { refreshConflicts } from '@/engine/outbox/outbox';
 import { entityCompositeKey, idbPutEntityField } from '@/engine/store/idb';
+import { useEngineStore } from '@/engine/store/useEngineStore';
 import { AppHeader } from '@/components/AppHeader';
 import { Badge, Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -13,6 +14,7 @@ import { Skeleton } from '@/components/ui/controls';
 
 export function ConflictsPage() {
   const navigate = useNavigate();
+  const online = useEngineStore((s) => s.online);
   const [conflicts, setConflicts] = useState<ConflictRecordDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
@@ -95,10 +97,33 @@ export function ConflictsPage() {
           </p>
         </div>
 
+        {!online && (
+          <div
+            role="status"
+            data-testid="conflicts-offline-banner"
+            className="rounded-control border border-state-offline-fg/25 bg-state-offline-bg px-4 py-2.5 text-[13px] font-medium text-state-offline-fg flex items-center gap-2"
+          >
+            <CloudOff className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>
+              You are offline. Showing cached conflict records; resolving conflicts requires an active connection.
+            </span>
+          </div>
+        )}
+
         {loading ? (
           <Card className="p-4 sm:p-6 space-y-3 sm:space-y-4">
             <Skeleton className="h-6 w-56" />
             <Skeleton className="h-24 sm:h-28 w-full" />
+          </Card>
+        ) : !online && conflicts.length === 0 ? (
+          <Card className="p-8 sm:p-12 text-center space-y-3" data-testid="conflicts-offline-empty">
+            <div className="mx-auto flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-pill bg-state-offline-bg text-state-offline-fg">
+              <CloudOff className="h-5 w-5" strokeWidth={1.75} />
+            </div>
+            <h2 className="type-h3 text-text">Conflict review unavailable offline</h2>
+            <p className="text-[13px] sm:text-[14px] text-text-2">
+              Reconnect to fetch server conflict history and resolve pending divergences.
+            </p>
           </Card>
         ) : conflicts.length === 0 ? (
           <Card className="p-8 sm:p-12 text-center space-y-3">
@@ -142,21 +167,21 @@ export function ConflictsPage() {
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
                       <MergeColumn
                         title="Original"
-                        value={formatVal(c.baseValue)}
+                        value={formatVal(c.baseValue, c.fieldKey)}
                         subtle
                       />
                       <MergeColumn
                         title="This device"
-                        value={formatVal(c.clientValue)}
+                        value={formatVal(c.clientValue, c.fieldKey)}
                         actionLabel="Use this"
-                        disabled={resolvingId === c.id}
+                        disabled={!online || resolvingId === c.id}
                         onChoose={() => void handleResolve(c, 'CLIENT')}
                       />
                       <MergeColumn
                         title="Other device"
-                        value={formatVal(c.serverValue)}
+                        value={formatVal(c.serverValue, c.fieldKey)}
                         actionLabel="Use this"
-                        disabled={resolvingId === c.id}
+                        disabled={!online || resolvingId === c.id}
                         onChoose={() => void handleResolve(c, 'SERVER')}
                       />
                     </div>
@@ -198,16 +223,16 @@ export function ConflictsPage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-[13px]">
                         <div className="rounded-control bg-surface-2 p-3 border border-border">
                           <span className="text-text-3 block mb-1">Kept value</span>
-                          <span className="text-text font-medium break-words">
-                            {formatVal(c.resolvedValue ?? c.serverValue)}
+                          <span className="text-text font-medium break-words whitespace-pre-line">
+                            {formatVal(c.resolvedValue ?? c.serverValue, c.fieldKey)}
                           </span>
                         </div>
                         <div className="rounded-control bg-surface-2 p-3 border border-border">
                           <span className="text-text-3 block mb-1">
                             Discarded / superseded value
                           </span>
-                          <span className="text-text-2 break-words">
-                            {formatVal(c.clientValue)}
+                          <span className="text-text-2 break-words whitespace-pre-line">
+                            {formatVal(c.clientValue, c.fieldKey)}
                           </span>
                         </div>
                       </div>
@@ -246,7 +271,7 @@ function MergeColumn({
     >
       <div className="space-y-1.5">
         <span className="text-[12px] font-medium text-text-3">{title}</span>
-        <p className="text-[14px] text-text break-words">{value}</p>
+        <p className="text-[14px] text-text break-words whitespace-pre-line">{value}</p>
       </div>
       {actionLabel && onChoose && (
         <Button
@@ -262,8 +287,43 @@ function MergeColumn({
   );
 }
 
-function formatVal(v: unknown): string {
+function formatQuestionSummary(raw: Record<string, unknown>): string {
+  const type = String(raw.type || 'QUESTION').replace('_', ' ');
+  const marks = raw.marks ? `${raw.marks} marks` : '';
+  const diff = raw.difficulty ? String(raw.difficulty) : '';
+  const header = [type, diff, marks].filter(Boolean).join(' · ');
+  const prompt =
+    typeof raw.prompt === 'string' && raw.prompt.trim()
+      ? raw.prompt.trim()
+      : '(Empty prompt)';
+
+  const lines = [`[${header}]`, prompt];
+  if (Array.isArray(raw.options) && raw.options.length > 0) {
+    lines.push(`Options: ${(raw.options as unknown[]).map(String).join(' | ')}`);
+  }
+  if (typeof raw.correctOption === 'string' && raw.correctOption) {
+    lines.push(`Correct: ${raw.correctOption}`);
+  }
+  if (Array.isArray(raw.correctOptions) && raw.correctOptions.length > 0) {
+    lines.push(`Correct: ${(raw.correctOptions as unknown[]).map(String).join(', ')}`);
+  }
+  if (raw.correctInteger !== undefined && raw.correctInteger !== null && raw.correctInteger !== '') {
+    lines.push(`Expected integer: ${raw.correctInteger}`);
+  }
+  return lines.join('\n');
+}
+
+function formatVal(v: unknown, fieldKey?: string): string {
   if (v === null || v === undefined || v === '') return '— (empty)';
   if (typeof v === 'string') return v;
+  if (fieldKey === 'questionOrder' && Array.isArray(v)) {
+    return `${v.length} ordered ${v.length === 1 ? 'question' : 'questions'}`;
+  }
+  if (fieldKey?.startsWith('question.') && typeof v === 'object') {
+    return formatQuestionSummary(v as Record<string, unknown>);
+  }
+  if (Array.isArray(v)) {
+    return v.map((item) => (typeof item === 'string' ? item : formatVal(item))).join(', ');
+  }
   return JSON.stringify(v);
 }

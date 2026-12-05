@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ClockPlus, Eye, Pencil, Plus, RefreshCw, StopCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { apiFetch } from '@/engine/api';
+import { apiFetch, isEffectivelyOnline } from '@/engine/api';
 import {
   fetchResumeCandidate,
   getAllLocalSnapshots,
@@ -75,7 +75,7 @@ export function RecruiterTestsPage() {
   const loadTests = useCallback(async () => {
     setError(null);
     try {
-      if (navigator.onLine) {
+      if (isEffectivelyOnline()) {
         const [data, remoteResume] = await Promise.all([
           apiFetch<{ tests: RecruiterTest[] }>('/api/recruiter/tests'),
           fetchResumeCandidate(),

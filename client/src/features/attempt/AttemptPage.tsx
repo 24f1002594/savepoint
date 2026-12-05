@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { countWords, type RevalidationResponse } from '@savepoint/shared';
-import { apiFetch } from '@/engine/api';
+import { apiFetch, isEffectivelyOnline } from '@/engine/api';
 import {
   enqueueFieldChange,
   flushOutbox,
@@ -246,7 +246,7 @@ export function AttemptPage() {
         let loadedAttempt: AttemptPayload | null = null;
         let hydratedMap: Record<string, { value: unknown }> = {};
 
-        if (navigator.onLine) {
+        if (isEffectivelyOnline()) {
           const data = await apiFetch<{
             attempt: AttemptPayload;
             fields: Array<{
@@ -382,7 +382,7 @@ export function AttemptPage() {
 
         setMetric('lastRestoreMs', Math.round(performance.now() - t0));
 
-        if (navigator.onLine) {
+        if (isEffectivelyOnline()) {
           const rev = await apiFetch<RevalidationResponse>(
             `/api/attempts/${attemptId}/revalidate`,
             {
@@ -541,12 +541,12 @@ export function AttemptPage() {
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         void flushPendingDebounces();
-        saveContextSnapshot(undefined, navigator.onLine, undefined, undefined, true);
+        saveContextSnapshot(undefined, isEffectivelyOnline(), undefined, undefined, true);
       }
     };
     const handlePageHide = () => {
       void flushPendingDebounces();
-      saveContextSnapshot(undefined, navigator.onLine, undefined, undefined, true);
+      saveContextSnapshot(undefined, isEffectivelyOnline(), undefined, undefined, true);
     };
     let scrollTimer: ReturnType<typeof setTimeout> | null = null;
     const handleScroll = () => {
@@ -735,7 +735,7 @@ export function AttemptPage() {
     setSubmitting(true);
     try {
       await flushPendingDebounces();
-      if (!navigator.onLine) {
+      if (!isEffectivelyOnline()) {
         await queueAttemptSubmit(attemptId, deviceId);
         setQueuedOfflineSubmit(true);
         setSubmitConfirmOpen(false);
@@ -754,7 +754,7 @@ export function AttemptPage() {
       setSubmitConfirmOpen(false);
       navigate(`/result/${attemptId}`);
     } catch (err) {
-      if (!navigator.onLine) {
+      if (!isEffectivelyOnline()) {
         await queueAttemptSubmit(attemptId, deviceId);
         setQueuedOfflineSubmit(true);
         setSubmitConfirmOpen(false);

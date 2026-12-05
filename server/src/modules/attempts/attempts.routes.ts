@@ -7,6 +7,7 @@ import {
 } from '@savepoint/shared';
 import { prisma } from '../../db/prisma.js';
 import {
+  apiWriteRateLimiter,
   requireAuth,
   requireRole,
   type AuthedRequest,
@@ -237,7 +238,7 @@ export async function expireOverdueAttempts(targetAttemptId?: string): Promise<n
 }
 
 // Candidate: start or retrieve an attempt
-attemptsRouter.post('/tests/:testId/start', requireAuth, async (req: AuthedRequest, res) => {
+attemptsRouter.post('/tests/:testId/start', apiWriteRateLimiter, requireAuth, async (req: AuthedRequest, res) => {
   await expireOverdueAttempts();
   const testId = String(req.params.testId);
   const userId = req.user!.userId;

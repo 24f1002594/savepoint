@@ -4,6 +4,7 @@ import type {
   SessionSnapshotPayload,
   SyncOp,
 } from '@savepoint/shared';
+import { getSimSlot } from '@/engine/clock/clock';
 
 export interface StoredEntityField {
   key: string; // `${entityType}:${entityId}:${fieldKey}`
@@ -52,7 +53,9 @@ let dbPromise: Promise<IDBPDatabase<SavePointDB>> | null = null;
 
 export function getDB(): Promise<IDBPDatabase<SavePointDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<SavePointDB>('savepoint-db', 1, {
+    const slot = getSimSlot();
+    const dbName = slot ? `savepoint-db-${slot}` : 'savepoint-db';
+    dbPromise = openDB<SavePointDB>(dbName, 1, {
       upgrade(db) {
         const entityStore = db.createObjectStore('entities', { keyPath: 'key' });
         entityStore.createIndex('by-entity', ['entityType', 'entityId']);

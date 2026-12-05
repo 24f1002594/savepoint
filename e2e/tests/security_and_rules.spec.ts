@@ -357,6 +357,113 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     // Come back online -> queued submission auto-finalizes and redirects to /result/:id
     await ctx.setOffline(false);
     await expect(page).toHaveURL(new RegExp(`/result/${attempt.id}`), { timeout: 10000 });
+    await expect(page.getByTestId('result-score')).toBeVisible();
+
+    // Reload ResultPage while offline -> must render cached result cleanly
+    await ctx.setOffline(true);
+    await page.reload();
+    await expect(page.getByTestId('result-score')).toBeVisible();
+
+    // Offline /conflicts must NOT lie with "Everything is in sync"
+    await page.goto('/conflicts');
+    await expect(page.getByTestId('conflicts-offline-empty')).toBeVisible();
+    await ctx.setOffline(false);
     await ctx.close();
+
+    // 4. Granular question.<uid> conflict renders human-readable summary & /demo simulator loads both virtual devices
+    const recDraftId = `sec_qdiff_${Date.now()}`;
+    const recMeRes = await request.post('/api/auth/demo-login', {
+      data: { role: 'RECRUITER', deviceId: 'sec-rec-q1' },
+    });
+    const { token: recQToken, user: recQUser } = (await recMeRes.json()) as {
+      token: string;
+      user: { id: string };
+    };
+    const qEntityId = `${recQUser.id}:${recDraftId}`;
+
+    await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${recQToken}` },
+      data: {
+        ops: [
+          {
+            opId: `qdiff-a-${Date.now()}`,
+            entityType: 'test_draft',
+            entityId: qEntityId,
+            fieldKey: 'question.q_alpha',
+            value: {
+              uid: 'q_alpha',
+              type: 'INTEGER',
+              difficulty: 'MEDIUM',
+              marks: 2,
+              prompt: 'Question version from Laptop A',
+              correctInteger: 42,
+            },
+            baseVersion: 0,
+            deviceId: 'sec-rec-q1',
+            epoch: 1,
+            offlineMs: 0,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+    await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${recQToken}` },
+      data: {
+        ops: [
+          {
+            opId: `qdiff-b-${Date.now()}`,
+            entityType: 'test_draft',
+            entityId: qEntityId,
+            fieldKey: 'question.q_alpha',
+            value: {
+              uid: 'q_alpha',
+              type: 'INTEGER',
+              difficulty: 'HARD',
+              marks: 4,
+              prompt: 'Question version from Tablet B',
+              correctInteger: 99,
+            },
+            baseVersion: 0,
+            deviceId: 'sec-rec-q2',
+            epoch: 1,
+            offlineMs: 0,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+
+    const simCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const simPage = await simCtx.newPage();
+    await simPage.goto('/signin');
+    await simPage.getByTestId('demo-recruiter-btn').click();
+    await expect(simPage).toHaveURL(/\/recruiter\/tests/);
+
+    await simPage.goto('/conflicts');
+    await expect(simPage.getByText('Question version from Laptop A')).toBeVisible();
+    await expect(simPage.getByText('Question version from Tablet B')).toBeVisible();
+    await expect(simPage.getByText('Expected integer: 99')).toBeVisible();
+    await simPage.getByRole('button', { name: 'Use this' }).first().click();
+    await expect(simPage.getByText(/Needs your decision/i)).toBeHidden();
+
+    await simCtx.close();
+
+    // Check Two-Device Judge Simulator (/demo) in a fresh unauthenticated browser context
+    const demoCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const demoPage = await demoCtx.newPage();
+    await demoPage.goto('/demo');
+    await expect(demoPage.getByText('Two-Device Live StateSync Simulator')).toBeVisible();
+    await expect(demoPage.getByTestId('sim-laptop-offline-btn')).toBeVisible();
+    await expect(demoPage.getByTestId('sim-tablet-offline-btn')).toBeVisible();
+    await expect(
+      demoPage.frameLocator('iframe[title="Laptop A Simulator"]').getByTestId('demo-candidate-btn')
+    ).toBeVisible();
+    await expect(
+      demoPage.frameLocator('iframe[title="Tablet B Simulator"]').getByTestId('demo-candidate-btn')
+    ).toBeVisible();
+    await demoPage.getByTestId('sim-laptop-offline-btn').click();
+    await expect(demoPage.getByText('Simulated Offline')).toBeVisible();
+    await demoCtx.close();
   });
 });
