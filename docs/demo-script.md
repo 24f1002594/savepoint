@@ -1,50 +1,79 @@
-# SavePoint — 5-Minute Demo Video Script
+# SavePoint — Demo Speaking Script (Exact Video & Deck Flow)
 
-**Target duration:** 4:40 – 5:00 max  
-**Format:** Screen capture + concise voiceover (two browser windows side-by-side for multi-device scenes: Phone viewport on left, Desktop viewport on right)
+- **Aligned Video:** [docs/SavePoint-Demo-Video.mp4](SavePoint-Demo-Video.mp4) (`3:44`, `1920x1080`, strictly under the `5:00` max cutoff)
+- **Aligned Presentation:** [docs/SavePoint-Presentation.pptx](SavePoint-Presentation.pptx) (10 slides)
+- **Word Count & Pacing:** ~500 spoken words (~135 WPM — relaxed, conversational student pace with breathing room between scenes)
 
 ---
 
-## 0:00 – 0:30 · Problem Story
-- **Visual:** Show `/signin` with the live cycling `StatePill`.
-- **Voiceover:**
-  > "Every timed online workflow has the same failure mode: a signal drop, a dead laptop battery, or a browser crash wipes out unsaved input, loses your UI position, and leaves you guessing whether anything saved. SavePoint demonstrates **one deterministic StateSync engine powering three host workflows**—timed assessments, pre-test candidate forms, and multi-step recruiter test authoring—restoring your exact working state across devices, offline periods, and crashes with server-owned time and a full audit trail."
+## Speaking Tips Before Recording Voiceover
+1. Play `docs/SavePoint-Demo-Video.mp4` cleanly and read along casually—don't rush; each pause in the video is sized so your voice lands right on the screen changes.
+2. Focus on *what the judge is seeing right at that moment* rather than reading bullet points aloud.
 
-## 0:30 – 1:00 · Architecture Overview
-- **Visual:** Quick cut to `docs/architecture.md` diagram (or slide 3 of the deck), then open the **State Inspector (`Ctrl + .`)**.
-- **Voiceover:**
-  > "SavePoint separates per-field versioned entity data in PostgreSQL from per-device session snapshots. Every edit saves immediately to IndexedDB, queues an idempotent operation with a `baseVersion` and `session_epoch`, and syncs over REST and Socket.IO under a shared per-field policy registry: `user-resolves` for profile and builder drafts, `active-device-wins` for exam answers, and `server-authoritative` for deadlines and scores."
+---
 
-## 1:00 – 4:00 · Five Live Demo Scenes (~36 s each)
+## 0:00 – 0:10 · Intro Card (Slide 1)
+> *(On screen: Title card — SavePoint, SNH-7P6PKZ8J)*  
+"Hey everyone, I’m Ravi Kumar, and this is SavePoint. If you’ve ever taken an online exam or filled out a long multi-step form when your Wi-Fi drops or your battery dies, you know the pain—it loses your place, wipes unsaved work, and leaves you guessing whether anything actually went through. SavePoint fixes that."
 
-### Scene 1 (1:00 – 1:36) · Signal Drops Mid-Test
-- **Action:** Candidate signs in via *"Try as candidate"*, starts *"Frontend Systems & State Architecture"*, jumps to Question 7 (short text), flags 2–3 questions, toggles **Offline** in DevTools.
-- **Show:** Slim amber banner (*"You're offline. Your answers are saved on this device."*), `StatePill` shows `Offline · working locally` with the remaining **10:00 offline allowance** progress bar. Countdown continues cleanly; candidate keeps typing.
+---
 
-### Scene 2 (1:36 – 2:12) · Battery Dies → Resume on Second Device
-- **Action:** Leave Device 1 offline/closed. Open Device 2 (Desktop) and sign in as the same candidate.
-- **Show:** Hero **Resume Card** appears on Candidate Home: *"Question 7 of 10 · 3 flagged · Continue from another device"* with server-authoritative remaining time. Click **Resume here** → **Takeover Confirmation Dialog** increments `session_epoch` to `2`. Device 2 lands directly on Q7 with flags preserved.
+## 0:10 – 0:38 · Entry, Two-Device Simulator & Workflow #2 (Slides 2–3)
+> *(On screen: Sign-in light/dark toggle → `/demo` simulator → Candidate home → Pre-Test Intake form → Start → State Inspector)*  
+"Instead of bolting basic autosave onto one screen, we built a reusable StateSync engine that powers three workflows in one app. On sign-in, you get dark mode, quick candidate and recruiter demo buttons, plus a built-in two-device judge simulator at `/demo`.
 
-### Scene 3 (2:12 – 2:48) · Old Device Returns With Offline Answers
-- **Action:** Bring Device 1 back online.
-- **Show:** Device 1 immediately receives the superseded notice (`epoch 1` vs `epoch 2`), flushes its queued offline ops, and records the conflict under `active-device-wins` without overwriting Device 2. Switch to Recruiter view → open the Attempt Detail **Audit Event Timeline** showing `STARTED`, `OFFLINE_END`, and `TAKEOVER` with epochs and device IDs.
+Let's hop in as a candidate. Opening an assessment first loads our pre-test intake form—that's workflow number two, capturing your profile and consent before starting. Once we start the test, I can tap the State Inspector button anytime—or hit Control-Period—to see our live device ID, session epoch, server clock offset, and outbox queue."
 
-### Scene 4 (2:48 – 3:24) · Recruiter Extends or Ends the Test
-- **Action:** On Recruiter Tests (`/recruiter/tests`), click **+15m** on an active assessment, then click **End**.
-- **Show:** Candidate receives live `test:extended` toast and updated countdown; when ended, candidate sees the plain-language **Assessment closed** dialog explaining exact saved answers submitted, followed by the calm **Result** screen (answer keys & explanations remain withheld while a test is open/published and unlock only once ended).
+---
 
-### Scene 5 (3:24 – 3:55) · Crash Recovery & State Inspector
-- **Action:** On an active attempt, type a partial short answer while offline, close the tab abruptly, and reopen the URL offline.
-- **Show:** Exact question, flags, and half-typed text restore immediately from IndexedDB + PWA service worker. Tap **Inspector** (or `Ctrl + .`) to show live `Restore Time`, `Op Sync Latency`, `Snapshot Size`, `Clock Offset`, and `Session Epoch`.
+## 0:38 – 0:54 · Architecture & The 8 State Types (Slides 4–5)
+> *(On screen: Architecture & 8 State Types card)*  
+"Under the hood, SavePoint keeps things clean by splitting per-field versioned answers in PostgreSQL from tiny 0.64-kilobyte per-device UI snapshots. Every keystroke writes to IndexedDB right away and queues an idempotent operation with its base version and session epoch—so we restore all eight state types, not just raw text."
 
-### Scene 6 (3:55 – 4:30) · Second Host Workflow: Offline Recruiter Test Builder Cross-Device Resume (R14)
-- **Action:** Open Recruiter **Test Builder** (`/recruiter/builder`), enter title & draft questions offline on Device A, reconnect, and open the same builder draft on Device B (or `/conflicts` if both edit the title).
-- **Show:** Device B resumes on the exact same builder step (`Step 1–4`) with unsaved `question.<uid>` drafts intact, and competing edits surface the **3-way merge** conflict screen (`Original · This device · Other device`) — proving one reusable StateSync engine across distinct workflows.
+---
 
-## 4:30 – 4:45 · Measured Numbers & Six Expected Outputs
-- **Visual:** Slide showing the measured Playwright + State Inspector telemetry table (from `README.md`) and ticking off all 6 challenge expected outputs.
-- **Voiceover:** Cite the exact observed metrics: `2–8 ms` in-app restore, `85 ms` median (`114 ms` live tunnel) cold offline reload restore, `100% (5/5)` crash recovery, `10–16 ms` delta sync & reconciliation, `0.64 KB` snapshot payload, `47 ms` reconnect/revalidate, Lighthouse `100/100/100/100`, and `22/22` unit tests + `9/9` E2E specs passing.
+## 0:54 – 1:18 · Scene 1: Signal Drops Mid-Test (Slide 6)
+> *(On screen: Candidate answers Q1, jumps to Q4 & Q7, flags them, drops Offline, types answer, opens Inspector)*  
+"Here's Scene 1. Let's answer Question 1, flag Questions 4 and 7, and now imagine the Wi-Fi drops right here mid-test. Immediately we switch to a calm amber offline banner and an offline allowance bar—here, ten minutes. Notice the timer keeps counting using our calibrated server offset, and as I type on Question 7, nothing stalls. Opening the State Inspector shows those offline edits queued safely inside IndexedDB."
 
-## 4:45 – 5:00 · Differentiators & Close
-- **Voiceover:**
-  > "Unlike generic form autosave or heavy rich-text CRDTs, SavePoint delivers deterministic per-field conflict resolution, server-owned deadlines and offline budgets, and an auditable timeline recruiters can trust. Thank you."
+---
+
+## 1:18 – 2:01 · Scenes 2 & 3A: Dead Battery → Takeover & Stale Device Reconcile (Slide 6)
+> *(On screen: Side-by-side split — Left: Offline Phone (Epoch 1) | Right: Desktop signs in → Resume Card → Takeover modal → Epoch 2 edit → Left comes back online → Superseded + Reconcile toast → Submit & Result)*  
+"Now look at the split screen. On the left, our phone battery effectively died while still offline with an unsent edit on Question 7. On the right, I sign in on a fresh laptop. Right at the top sits the Hero Resume Card—showing Question 7, flagged items, remaining server time, and active role permissions.
+
+When I click Resume, SavePoint asks to confirm takeover—which atomically bumps the session epoch to two on the server. I land right back on Question 7 with my flags intact and type our final answer.
+
+Now watch the left phone come back online. It gets locked by Socket.IO so stale tabs can't collide, flushes its queued edits, and shows a plain-language summary telling the user their stale draft didn't overwrite the newer session—zero silent data loss. Then the laptop submits cleanly to our server-side grader."
+
+---
+
+## 2:01 – 2:18 · Scene 3B: Recruiter Audit Event Timeline (Slide 7)
+> *(On screen: Recruiter Audit Timeline scrolling through events & grading controls)*  
+"Switching over to the recruiter view, nothing about that outage or device switch is hidden. The Audit Event Timeline logs every `STARTED`, `OFFLINE`, and `TAKEOVER` event with exact device IDs and session epochs—and recruiters can still inspect flags and grade short answers directly."
+
+---
+
+## 2:18 – 2:42 · Scene 4: Live Recruiter `+15m` Extend & End Test (Slide 7)
+> *(On screen: Side-by-side split — Left: Candidate | Right: Recruiter clicks `+15m` then `End` → Candidate `Assessment closed` → Result)*  
+"Here's live classroom control side-by-side. When the recruiter clicks `+15m` on the right, the candidate on the left immediately sees the toast and updated countdown over Socket.IO. And if the recruiter ends the window early, every saved answer is automatically locked in, scored on the server—where answer keys stay hidden until the test closes—and shown cleanly on the result page."
+
+---
+
+## 2:42 – 3:00 · Scene 5A: Offline Tab Crash Recovery (Slide 8)
+> *(On screen: Candidate goes offline, types partial text, closes tab abruptly, reopens offline → Instant restore + Inspector)*  
+"What if the browser tab crashes while completely offline? Here I type half a sentence offline, close the tab mid-edit, and reopen the URL with the network still disconnected. Thanks to our PWA service worker and IndexedDB snapshots, SavePoint brings me straight back to Question 7 with my exact partial text in milliseconds."
+
+---
+
+## 3:00 – 3:22 · Scene 5B: Workflow #3 (Test Builder) & 3-Way Merge (Slides 3 & 6)
+> *(On screen: Recruiter 4-step Test Builder → `user-resolves` competing edits → `/conflicts` 3-way merge resolution)*  
+"Finally, here's workflow number three—our 4-step Recruiter Test Builder, where each question syncs granularly across devices. And for collaborative or profile fields set to `user-resolves`, concurrent offline edits trigger an interactive three-way merge screen so users choose exactly which version to keep."
+
+---
+
+## 3:22 – 3:44 · Verified Benchmarks & Close (Slides 8–10)
+> *(On screen: Closing Verified Metrics & Links card)*  
+"Everything here is verified by tests in the repo: 22 unit tests across shared, server, and client outbox logic, 9 full Playwright two-device E2E specs, 100% recovery across five forced offline tab crashes in 85 milliseconds median, and 8 to 17 millisecond delta sync—all powered by stateless APIs and a single-transaction Postgres lock with savepoint isolation.
+
+Thanks for watching—all code, architecture docs, and slides are linked in our GitHub repo!"
