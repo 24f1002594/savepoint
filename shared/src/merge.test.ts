@@ -147,6 +147,50 @@ describe('Conflict Policy Evaluation & Three-Way Merge', () => {
     expect(active.nextValue).toBe('Option C');
   });
 
+  it('prevents an epoch-1 op from overwriting an epoch-2 edit when epoch 3 is active', () => {
+    const blocked = evaluateFieldOperation({
+      op: {
+        opId: 'op-3epoch-stale',
+        entityType: 'attempt',
+        entityId: 'att-3ep',
+        fieldKey: 'answer.q1',
+        value: 'Epoch 1 Stale Option',
+        baseVersion: 0,
+        deviceId: 'laptop-a',
+        epoch: 1,
+        offlineMs: 4000,
+        clientTs: Date.now(),
+      },
+      currentVersion: 2,
+      currentValue: 'Epoch 2 Newer Option',
+      currentActiveEpoch: 3,
+      currentUpdatedByEpoch: 2,
+    });
+    expect(blocked.action).toBe('CONFLICT_ACTIVE_DEVICE_WINS');
+    expect(blocked.nextValue).toBe('Epoch 2 Newer Option');
+
+    const untouchedAllowed = evaluateFieldOperation({
+      op: {
+        opId: 'op-3epoch-untouched',
+        entityType: 'attempt',
+        entityId: 'att-3ep',
+        fieldKey: 'answer.q9',
+        value: 'Untouched Epoch 1 Option',
+        baseVersion: 0,
+        deviceId: 'laptop-a',
+        epoch: 1,
+        offlineMs: 4000,
+        clientTs: Date.now(),
+      },
+      currentVersion: 1,
+      currentValue: 'Earlier Epoch 1 Draft',
+      currentActiveEpoch: 3,
+      currentUpdatedByEpoch: 1,
+    });
+    expect(untouchedAllowed.action).toBe('APPLY');
+    expect(untouchedAllowed.nextValue).toBe('Untouched Epoch 1 Option');
+  });
+
   it('produces user-resolves conflict on divergent edits and auto-converges when equal', () => {
     const divergent = evaluateFieldOperation({
       op: {

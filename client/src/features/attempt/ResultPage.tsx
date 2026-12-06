@@ -17,6 +17,7 @@ interface ResultAttemptData {
   attempt: {
     id: string;
     attemptNumber?: number;
+    attemptCount?: number;
     status: string;
     score: number | null;
     maxScore: number | null;
@@ -31,6 +32,7 @@ interface ResultAttemptData {
       totalMarks?: number;
       passingScore?: number;
       passingPercent?: number;
+      maxAttempts?: number;
       questions: Array<{
         id: string;
         order: number;
@@ -202,10 +204,10 @@ export function ResultPage() {
                 )}
             </div>
 
-            {data.evaluations && (
+            {data.evaluations ? (
               <div className="space-y-3">
                 <h2 className="text-[15px] font-semibold text-text">
-                  Question review & explanations
+                  Question review &amp; explanations
                 </h2>
                 <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
                   {data.attempt.test.questions.map((q) => {
@@ -250,6 +252,15 @@ export function ResultPage() {
                   })}
                 </div>
               </div>
+            ) : (
+              data.attempt.test.status !== 'ENDED' && (
+                <div
+                  data-testid="answer-key-withheld-notice"
+                  className="rounded-control border border-border bg-surface-2 px-3.5 py-2.5 text-[13px] text-text-2"
+                >
+                  Answer keys and explanations remain withheld until the assessment closes to protect grading integrity.
+                </div>
+              )
             )}
 
             <div className="space-y-3 text-[14px] text-text-2">
@@ -285,7 +296,9 @@ export function ResultPage() {
                 Back to assessments
               </Button>
               {data.attempt.test.status === 'PUBLISHED' &&
-                new Date(data.attempt.test.windowEnd).getTime() > Date.now() && (
+                new Date(data.attempt.test.windowEnd).getTime() > Date.now() &&
+                (data.attempt.attemptCount ?? data.attempt.attemptNumber ?? 1) <
+                  (data.attempt.test.maxAttempts ?? 1) && (
                   <Button
                     onClick={() => navigate(`/pretest/${data.attempt.test.id}`)}
                     data-testid="retake-assessment-btn"

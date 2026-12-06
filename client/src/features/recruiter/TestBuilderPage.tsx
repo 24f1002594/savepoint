@@ -178,6 +178,7 @@ export function TestBuilderPage() {
   const [offlineBudgetMin, setOfflineBudgetMin] = useState(10);
   const [graceSec, setGraceSec] = useState(30);
   const [windowDays, setWindowDays] = useState(7);
+  const [maxAttempts, setMaxAttempts] = useState(1);
   const [questions, setQuestions] = useState<DraftQuestion[]>([
     {
       ...makeEmptyQuestion('SINGLE_CHOICE'),
@@ -358,6 +359,8 @@ export function TestBuilderPage() {
         setOfflineBudgetMin(map.offlineBudgetMin.value);
       if (typeof map.graceSec?.value === 'number') setGraceSec(map.graceSec.value);
       if (typeof map.windowDays?.value === 'number') setWindowDays(map.windowDays.value);
+      if (typeof map.maxAttempts?.value === 'number')
+        setMaxAttempts(Math.min(10, Math.max(1, map.maxAttempts.value)));
 
       // Reconstruct granular per-question fields first so independent question edits merge cleanly
       const granularByUid = new Map<string, DraftQuestion>();
@@ -424,6 +427,7 @@ export function TestBuilderPage() {
                 passingPercent: number;
                 offlineBudgetSec: number;
                 graceSec: number;
+                maxAttempts?: number;
                 questions: Array<Record<string, unknown>>;
               };
             }>(`/api/recruiter/tests/${existingTestId}`);
@@ -438,6 +442,7 @@ export function TestBuilderPage() {
             setPassingPercent(t.passingPercent || 60);
             setOfflineBudgetMin(Math.round(t.offlineBudgetSec / 60));
             setGraceSec(t.graceSec);
+            if (typeof t.maxAttempts === 'number') setMaxAttempts(t.maxAttempts);
             if (t.questions?.length > 0) {
               setQuestions(t.questions.map(normalizeIncomingQuestion));
             }
@@ -714,6 +719,7 @@ export function TestBuilderPage() {
         windowEnd: new Date(now + windowDays * 86400 * 1000).toISOString(),
         offlineBudgetSec: offlineBudgetMin * 60,
         graceSec,
+        maxAttempts: Math.min(10, Math.max(1, maxAttempts)),
         publish,
         questions: questionsRef.current.map((q) => ({
           type: q.type,
@@ -1378,6 +1384,23 @@ export function TestBuilderPage() {
                       const val = Number(e.target.value) || 7;
                       setWindowDays(val);
                       syncField('windowDays', val);
+                    }}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="builder-max-attempts" className="text-[14px] font-medium text-text">
+                    Max attempts per candidate (1–10)
+                  </label>
+                  <Input
+                    id="builder-max-attempts"
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={maxAttempts}
+                    onChange={(e) => {
+                      const val = Math.min(10, Math.max(1, Number(e.target.value) || 1));
+                      setMaxAttempts(val);
+                      syncField('maxAttempts', val);
                     }}
                   />
                 </div>

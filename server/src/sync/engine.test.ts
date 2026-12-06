@@ -89,6 +89,31 @@ describe('Server Engine Invariants', () => {
     expect(check.reasons).toEqual(['offline_budget_exceeded']);
   });
 
+  it('does not exceed budget when a single 5-minute outage batch splits across subsequent zero-delta ops', () => {
+    const deadline = 1_700_001_800_000;
+    const firstOp = evaluateTimingAndBudget({
+      nowMs: deadline - 60_000,
+      deadlineAtMs: deadline,
+      graceSec: 30,
+      cumulativeOfflineMs: 0,
+      opOfflineMs: 300_000,
+      offlineBudgetSec: 600,
+    });
+    expect(firstOp.nextCumulativeOfflineMs).toBe(300_000);
+    expect(firstOp.isFlagged).toBe(false);
+
+    const secondOpInSameBatch = evaluateTimingAndBudget({
+      nowMs: deadline - 60_000,
+      deadlineAtMs: deadline,
+      graceSec: 30,
+      cumulativeOfflineMs: firstOp.nextCumulativeOfflineMs,
+      opOfflineMs: 0,
+      offlineBudgetSec: 600,
+    });
+    expect(secondOpInSameBatch.nextCumulativeOfflineMs).toBe(300_000);
+    expect(secondOpInSameBatch.isFlagged).toBe(false);
+  });
+
   it('separates refresh tokens from short-lived access tokens cleanly', async () => {
     const { signToken, signRefreshToken, verifyToken, verifyRefreshToken } =
       await import('../middleware/auth.js');

@@ -116,6 +116,7 @@ model Test {
   status           TestStatus @default(DRAFT)
   offlineBudgetSec Int        @default(600)
   graceSec         Int        @default(30)
+  maxAttempts      Int        @default(1)
   createdById      String
   createdAt        DateTime   @default(now())
   updatedAt        DateTime   @updatedAt
@@ -272,12 +273,13 @@ model Conflict {
 }
 
 model RefreshSession {
-  id        String    @id @default(cuid())
-  userId    String
-  tokenHash String    @unique
-  expiresAt DateTime
-  revokedAt DateTime?
-  createdAt DateTime  @default(now())
+  id            String    @id @default(cuid())
+  userId        String
+  tokenHash     String    @unique
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  revokedReason String?
+  createdAt     DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

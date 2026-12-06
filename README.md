@@ -3,6 +3,9 @@
 **Assessments that never lose your place.**  
 SNH'26 · SpectoV National Hackathon · Web Development Track · Challenge `SNH-WD-01 (StateSync Web)`
 
+- **Live Tunnel URL (current session):** `https://already-perception-parish-mineral.trycloudflare.com` (also runnable locally at `http://localhost:4000`; see `docs/demo-script.md` and Demo Accounts below)
+- **Built-In Interactive Judge Simulator:** `/demo` (side-by-side Laptop A vs Tablet B split-screen simulator)
+
 SavePoint is a hiring assessment platform built on a deterministic **StateSync Engine** that restores a person's exact working state—current question, scroll position, focused input and cursor selection, flags, half-typed drafts, and server-authoritative remaining time—across devices, offline periods, and browser crashes.
 
 ---
@@ -11,8 +14,8 @@ SavePoint is a hiring assessment platform built on a deterministic **StateSync E
 
 - **Whole-State Reconstruction:** Separates per-field versioned entity state (`entity_fields`) from per-(device, workflow, entity) UI context (`session_snapshots`: route, question index, paged/list view style, throttled scroll position, focus/cursor, navigator state, drafts) with `keepalive` capture on tab switch/close.
 - **Offline-First Outbox, Crash Recovery & Offline Submit Queueing:** Edits persist immediately to IndexedDB (`idb`) and queue in a persistent outbox (`opId`, `baseVersion`, `deviceId`, `epoch`, `offlineMs`). A `vite-plugin-pwa` service worker precaches the app shell and caches `/api/media` WebP diagrams (`CacheFirst`), offline test submissions queue reliably for auto-finalization on reconnect, and recruiter assessments/attempts remain readable offline.
-- **Multiple Attempts & Comprehensive 4-Type Assessments:** Candidates can attempt open published assessments multiple times with isolated per-attempt state, attempt badges, and preserved history; supports Single Choice, Multi Choice (checkboxes), Integer, and Word-Limited Short Text questions alongside 3-tier WebP (`480w`/`960w`/`1440w`) technical diagrams.
-- **Server-Owned Time & Offline Budget:** Attempt deadlines are computed server-side (`min(started_at + duration, window_end)`). Clients measure clock offset via `/api/time` for display only. Offline work beyond the per-test budget or grace window is stored, flagged (`LATE_ANSWER_FLAGGED`), excluded from default automated scoring, and surfaced to the recruiter.
+- **Multiple Attempts & Comprehensive 4-Type Assessments:** Assessments configure per-test `maxAttempts` (`1–10`, schema default `1`, `3` on seeded demo tests) and isolate per-attempt state, attempt badges, and preserved history; expected answers & explanations remain withheld from candidates while the test is `PUBLISHED` and unlock only when `ENDED`. Supports Single Choice, Multi Choice (checkboxes), Integer, and Word-Limited Short Text questions alongside 3-tier WebP (`480w`/`960w`/`1440w`) technical diagrams.
+- **Server-Owned Time & Offline Budget:** Attempt deadlines are computed server-side (`min(started_at + duration, window_end)`). Clients measure clock offset via `/api/time` for display only. Batch reconnects compare `max(serverMeasuredOfflineMs, sumClientOfflineMs)` once per `(attemptId, deviceId)` batch rather than double-charging individual ops; offline work beyond the per-test budget or grace window is stored, flagged (`LATE_ANSWER_FLAGGED`), excluded from default automated scoring, and surfaced to the recruiter.
 - **Cross-Device Resume & Takeover Epochs:** One active device owns an attempt at a time. Resuming elsewhere prompts takeover confirmation, increments `session_epoch`, locks the previous device via Socket.IO (`attempt:superseded`), and prevents duplicate tabs on the same device via `BroadcastChannel`. Candidate home filters and granular builder questions (`question.<uid>`) sync cleanly across devices.
 - **Hardened Security Posture:** HTTP-only revocable & rotating refresh tokens (`RefreshSession`), signed `savepoint_media` authorization cookies (`401` unauthenticated / `403` unauthorized draft media), strict Helmet CSP without `'unsafe-inline'` scripts, and non-privileged public signup.
 - **Per-Field Conflict Policy Registry (`shared/`):**
@@ -96,11 +99,12 @@ npm run test:e2e   # Playwright two-device E2E + 3-way merge + 5x crash benchmar
 | Metric | Measured Result |
 |---|---|
 | Repeated offline crash recovery rate (5 forced tab-close runs) | `5 / 5 (100%)` |
-| In-app snapshot restore (`lastRestoreMs`) | `7 ms – 8 ms` |
-| Cold offline reload restore (5 runs: `92, 108, 109, 102, 101 ms`) | `102 ms` median (`92–109 ms`) |
-| Delta operation sync latency (`POST /api/ops/batch`) | `9 ms` (online) / `23 ms` (reconcile) |
-| Offline-to-online outbox reconciliation + revalidation | `23 ms` flush / `41 ms` full reconnect revalidate |
+| In-app snapshot restore (`lastRestoreMs`, Inspector) | `5 ms – 9 ms` |
+| Cold offline reload restore (5 runs: `82, 84, 88, 83, 87 ms`; live tunnel: `112 ms`) | `84 ms` median local / `112 ms` live tunnel |
+| Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `8 ms` (Device B) / `16 ms` (Device A reconcile) |
+| Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `16 ms` flush / `39 ms` full reconnect revalidate |
 | Session snapshot payload size | `0.63 KB` |
+| Automated unit & E2E verification (`vitest` + `playwright`) | `9/9` shared + `7/7` server unit tests; `9/9` E2E tests across `7` specs (`32.1s`, `0` console errors) |
 | Design QA (Light/Dark WCAG AA, 360/768/1280/200% zoom, console errors) | `0` overflow, `0` console errors |
 
 ### UI & Design System Showcase

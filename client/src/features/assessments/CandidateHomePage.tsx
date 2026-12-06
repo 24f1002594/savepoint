@@ -44,6 +44,7 @@ export interface CandidateTestItem {
   status: 'DRAFT' | 'PUBLISHED' | 'ENDED';
   offlineBudgetSec: number;
   graceSec: number;
+  maxAttempts?: number;
   questionCount: number;
   attempt: {
     id: string;
@@ -447,7 +448,8 @@ export function CandidateHomePage() {
                         {test.attempt &&
                         status !== 'IN_PROGRESS' &&
                         test.status === 'PUBLISHED' &&
-                        !isWindowClosed ? (
+                        !isWindowClosed &&
+                        (test.attemptCount ?? 0) < (test.maxAttempts ?? 1) ? (
                           <div className="grid grid-cols-2 gap-2">
                             <Button
                               variant="secondary"

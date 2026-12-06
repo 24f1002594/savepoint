@@ -151,7 +151,12 @@ export function PreTestPage() {
       }
     }
     void load();
-    return () => {
+    const maxReached =
+    test !== null &&
+    test.attempt?.status !== 'IN_PROGRESS' &&
+    (test.attemptCount ?? 0) >= (test.maxAttempts ?? 1);
+
+  return () => {
       active = false;
     };
   }, [testId, user, setActiveSession]);
@@ -208,7 +213,12 @@ export function PreTestPage() {
     document.addEventListener('visibilitychange', onHidden);
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
+    const maxReached =
+    test !== null &&
+    test.attempt?.status !== 'IN_PROGRESS' &&
+    (test.attemptCount ?? 0) >= (test.maxAttempts ?? 1);
+
+  return () => {
       document.removeEventListener('visibilitychange', onHidden);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('scroll', onScroll);
@@ -255,6 +265,11 @@ export function PreTestPage() {
       setStarting(false);
     }
   };
+
+  const maxReached =
+    test !== null &&
+    test.attempt?.status !== 'IN_PROGRESS' &&
+    (test.attemptCount ?? 0) >= (test.maxAttempts ?? 1);
 
   return (
     <div className="min-h-screen bg-bg">
@@ -455,20 +470,22 @@ export function PreTestPage() {
             <Button
               size="lg"
               className="w-full"
-              disabled={!online || !consent || !name.trim() || starting}
+              disabled={!online || !consent || !name.trim() || starting || maxReached}
               onClick={() => void handleStart()}
               data-testid="start-assessment-btn"
             >
               <span>
-                {!online
-                  ? 'Reconnect to start assessment'
-                  : starting
-                    ? 'Starting assessment…'
-                    : test.attempt?.status === 'IN_PROGRESS'
-                      ? `Resume Attempt #${test.attempt.attemptNumber ?? 1}`
-                      : (test.attemptCount ?? 0) > 0
-                        ? `Start Attempt #${(test.attemptCount ?? 0) + 1}`
-                        : 'Start assessment'}
+                {maxReached
+                  ? `Maximum attempts (${test.maxAttempts ?? 1}) reached`
+                  : !online
+                    ? 'Reconnect to start assessment'
+                    : starting
+                      ? 'Starting assessment…'
+                      : test.attempt?.status === 'IN_PROGRESS'
+                        ? `Resume Attempt #${test.attempt.attemptNumber ?? 1}`
+                        : (test.attemptCount ?? 0) > 0
+                          ? `Start Attempt #${(test.attemptCount ?? 0) + 1}`
+                          : 'Start assessment'}
               </span>
               <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
             </Button>

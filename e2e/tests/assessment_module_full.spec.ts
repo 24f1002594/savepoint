@@ -209,7 +209,8 @@ test.describe('Part 7: Assessment Module, Diagrams, Multi-Type Scoring & Validat
     await page.getByTestId('confirm-submit-btn').click();
     await expect(page).toHaveURL(/\/result\//);
     await expect(page.getByTestId('result-score')).toContainText('7 / 30');
-    await expect(page.getByText('Question review & explanations')).toBeVisible();
+    await expect(page.getByTestId('answer-key-withheld-notice')).toBeVisible();
+    await expect(page.getByText('Question review & explanations')).toBeHidden();
 
     // 5. Retake the same assessment multiple times (Attempt #2) and verify independent answers & preservation
     await page.getByTestId('retake-assessment-btn').click();

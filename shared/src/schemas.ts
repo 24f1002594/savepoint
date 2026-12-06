@@ -159,6 +159,7 @@ export const createTestSchema = z
     windowEnd: z.string().datetime(),
     offlineBudgetSec: z.number().int().min(0).max(7200).default(600),
     graceSec: z.number().int().min(0).max(300).default(30),
+    maxAttempts: z.number().int().min(1).max(10).default(1),
     publish: z.boolean().optional(),
     questions: z.array(questionInputSchema).min(1, 'At least 1 question is required'),
   })

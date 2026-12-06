@@ -16,6 +16,131 @@ import {
 
 export const opsRouter = Router();
 
+const MAX_FIELD_JSON_BYTES = 32_768;
+const MAX_DRAFT_JSON_BYTES = 131_072;
+
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function validateAttemptFieldOp(
+  fieldKey: string,
+  value: unknown,
+  questions: Array<{
+    id: string;
+    type: string;
+    allowMultiple: boolean;
+    options: Prisma.JsonValue | null;
+    maxWords: number | null;
+  }>
+): string | null {
+  const serialized = JSON.stringify(value ?? null) ?? '';
+  if (serialized.length > MAX_FIELD_JSON_BYTES) {
+    return 'Operation value exceeds the 32 KB field limit.';
+  }
+
+  const isAnswer = fieldKey.startsWith('answer.');
+  const isFlag = fieldKey.startsWith('flag.');
+  if (!isAnswer && !isFlag) {
+    return 'Unsupported attempt field key; expected answer.<questionId> or flag.<questionId>.';
+  }
+
+  const questionId = fieldKey.slice(fieldKey.indexOf('.') + 1);
+  const question = questions.find((q) => q.id === questionId);
+  if (!question) {
+    return 'Question does not belong to this assessment.';
+  }
+
+  if (isFlag) {
+    if (typeof value !== 'boolean') {
+      return 'Flag value must be a boolean.';
+    }
+    return null;
+  }
+
+  if (value === null || value === '') {
+    return null;
+  }
+
+  const allowedOptions = Array.isArray(question.options)
+    ? question.options.map((opt) => String(opt))
+    : [];
+
+  if (
+    question.type === 'MULTI_CHOICE' ||
+    (question.type === 'MCQ' && question.allowMultiple)
+  ) {
+    let selected: string[];
+    if (Array.isArray(value)) {
+      selected = value.map((item) => String(item));
+    } else if (typeof value === 'string') {
+      try {
+        const parsed = JSON.parse(value);
+        if (!Array.isArray(parsed)) {
+          return 'Multi-choice answer must be an array of options.';
+        }
+        selected = parsed.map((item) => String(item));
+      } catch {
+        return 'Multi-choice answer must be a valid option list.';
+      }
+    } else {
+      return 'Multi-choice answer must be a string array.';
+    }
+
+    if (
+      allowedOptions.length > 0 &&
+      selected.some((item) => !allowedOptions.includes(item))
+    ) {
+      return 'Selected option is not valid for this multi-choice question.';
+    }
+    return null;
+  }
+
+  if (question.type === 'SINGLE_CHOICE' || question.type === 'MCQ') {
+    if (typeof value !== 'string') {
+      return 'Single-choice answer must be a string.';
+    }
+    if (allowedOptions.length > 0 && !allowedOptions.includes(value)) {
+      return 'Selected option is not valid for this question.';
+    }
+    return null;
+  }
+
+  if (question.type === 'INTEGER') {
+    if (typeof value === 'number') {
+      if (!Number.isInteger(value)) {
+        return 'Integer answer must be a whole number.';
+      }
+      return null;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed !== '' && !/^-?\d{1,15}$/.test(trimmed)) {
+        return 'Integer answer must be a valid whole number.';
+      }
+      return null;
+    }
+    return 'Integer answer must be numeric.';
+  }
+
+  if (question.type === 'SHORT_TEXT') {
+    if (typeof value !== 'string') {
+      return 'Short-text answer must be a string.';
+    }
+    if (question.maxWords !== null && question.maxWords > 0) {
+      const words = countWords(value);
+      if (words > question.maxWords) {
+        return `Answer exceeds the maximum ${question.maxWords} word limit (${words} words).`;
+      }
+    }
+    return null;
+  }
+
+  return null;
+}
+
 opsRouter.get(
   '/entities/:entityType/:entityId',
   requireAuth,
@@ -106,13 +231,36 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
   const results: OpBatchResult[] = [];
   const io = getIO();
   const offlineBatchLoggedForAttempt = new Set<string>();
+  const chargedOfflineForBatchKey = new Set<string>();
+
+  // Expire overdue attempts once per distinct attempt in this batch
+  const distinctAttemptIds = Array.from(
+    new Set(
+      parsed.data.ops
+        .filter((item) => item.entityType === 'attempt')
+        .map((item) => item.entityId)
+    )
+  );
+  for (const attemptId of distinctAttemptIds) {
+    await expireOverdueAttempts(attemptId);
+  }
+
+  // Sum client-reported offline durations per (attemptId, deviceId) across the batch
+  // so multi-op reconnect flushes compare sum(clientOfflineMs) against serverMeasuredOfflineMs once.
+  const batchClientOfflineByKey = new Map<string, number>();
+  for (const rawOp of parsed.data.ops) {
+    if (rawOp.entityType === 'attempt') {
+      const batchKey = `${rawOp.entityId}:${rawOp.deviceId}`;
+      batchClientOfflineByKey.set(
+        batchKey,
+        (batchClientOfflineByKey.get(batchKey) ?? 0) + rawOp.offlineMs
+      );
+    }
+  }
 
   for (const rawOp of parsed.data.ops) {
     const op = { ...rawOp, value: rawOp.value ?? null };
-
-    if (op.entityType === 'attempt') {
-      await expireOverdueAttempts(op.entityId);
-    }
+    const attemptBatchKey = `${op.entityId}:${op.deviceId}`;
 
     const txOutcome = await prisma.$transaction(async (tx) => {
       // Acquire PostgreSQL advisory lock per (entityType, entityId, fieldKey) to prevent concurrent lost updates
@@ -156,12 +304,26 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
       let flagReason: string | undefined;
       let attemptExpiredAfterDeadline = false;
 
-      // 2. Entity-specific authorization, locking, and independent server offline tracking
+      // 2. Entity-specific authorization, validation, locking, and independent server offline tracking
       if (op.entityType === 'attempt') {
         await tx.$queryRaw`SELECT id FROM "Attempt" WHERE id = ${op.entityId} FOR UPDATE`;
         const attempt = await tx.attempt.findUnique({
           where: { id: op.entityId },
-          include: { test: true },
+          include: {
+            test: {
+              include: {
+                questions: {
+                  select: {
+                    id: true,
+                    type: true,
+                    allowMultiple: true,
+                    options: true,
+                    maxWords: true,
+                  },
+                },
+              },
+            },
+          },
         });
 
         if (!attempt || attempt.candidateId !== userId) {
@@ -212,6 +374,41 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
           };
         }
 
+        const validationError = validateAttemptFieldOp(
+          op.fieldKey,
+          op.value,
+          attempt.test.questions
+        );
+        if (validationError) {
+          await tx.opsLog.create({
+            data: {
+              opId: op.opId,
+              entityType: op.entityType,
+              entityId: op.entityId,
+              fieldKey: op.fieldKey,
+              value: (op.value ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+              baseVersion: op.baseVersion,
+              appliedVersion: currentVersion,
+              status: 'REJECTED',
+              reason: validationError,
+              deviceId: op.deviceId,
+              epoch: op.epoch,
+              offlineMs: Math.round(op.offlineMs),
+            },
+          });
+          return {
+            result: {
+              opId: op.opId,
+              entityType: op.entityType,
+              entityId: op.entityId,
+              fieldKey: op.fieldKey,
+              status: 'REJECTED' as const,
+              appliedVersion: currentVersion,
+              reason: validationError,
+            },
+          };
+        }
+
         if (attempt.status === 'EXPIRED') {
           attemptExpiredAfterDeadline = true;
         }
@@ -220,9 +417,10 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
         currentActiveDeviceId = attempt.activeDeviceId;
 
         const nowMs = Date.now();
-        // Independently compute server-observed disconnect duration
+        // Independently compute server-observed disconnect duration once per (attemptId, deviceId) batch
         let serverMeasuredOfflineMs = 0;
-        if (attempt.activeDeviceId === op.deviceId) {
+        const shouldChargeBatchOffline = !chargedOfflineForBatchKey.has(attemptBatchKey);
+        if (shouldChargeBatchOffline && attempt.activeDeviceId === op.deviceId) {
           if (attempt.serverOfflineStartedAt) {
             serverMeasuredOfflineMs = Math.max(
               0,
@@ -236,29 +434,42 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
           }
         }
 
-        // Server never lets client underreport a server-measured outage
-        const effectiveOfflineMs = Math.max(serverMeasuredOfflineMs, op.offlineMs);
+        const totalClientOfflineMs =
+          batchClientOfflineByKey.get(attemptBatchKey) ?? op.offlineMs;
+        // Charge max(serverMeasuredOfflineMs, sum(clientOfflineMs)) once per reconnect batch
+        const opOfflineToChargeMs = shouldChargeBatchOffline
+          ? Math.max(serverMeasuredOfflineMs, totalClientOfflineMs)
+          : 0;
+        if (shouldChargeBatchOffline) {
+          chargedOfflineForBatchKey.add(attemptBatchKey);
+        }
 
         const timing = evaluateTimingAndBudget({
           nowMs,
           deadlineAtMs: attempt.deadlineAt.getTime(),
           graceSec: attempt.test.graceSec,
           cumulativeOfflineMs: attempt.offlineUsedMs,
-          opOfflineMs: effectiveOfflineMs,
+          opOfflineMs: opOfflineToChargeMs,
           offlineBudgetSec: attempt.test.offlineBudgetSec,
         });
 
         await tx.attempt.update({
           where: { id: attempt.id },
           data: {
-            offlineUsedMs: timing.nextCumulativeOfflineMs,
+            ...(shouldChargeBatchOffline
+              ? { offlineUsedMs: timing.nextCumulativeOfflineMs }
+              : {}),
             ...(attempt.activeDeviceId === op.deviceId
               ? { serverOfflineStartedAt: null, lastHeartbeatAt: new Date(nowMs) }
               : {}),
           },
         });
 
-        if (effectiveOfflineMs >= 1500 && !offlineBatchLoggedForAttempt.has(attempt.id)) {
+        if (
+          shouldChargeBatchOffline &&
+          opOfflineToChargeMs >= 1500 &&
+          !offlineBatchLoggedForAttempt.has(attempt.id)
+        ) {
           offlineBatchLoggedForAttempt.add(attempt.id);
           await tx.attemptEvent.create({
             data: {
@@ -267,9 +478,9 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
               deviceId: op.deviceId,
               epoch: op.epoch,
               metadata: {
-                clientReportedMs: Math.round(op.offlineMs),
+                clientReportedMs: Math.round(totalClientOfflineMs),
                 serverMeasuredMs: Math.round(serverMeasuredOfflineMs),
-                effectiveOfflineMs: Math.round(effectiveOfflineMs),
+                effectiveOfflineMs: Math.round(opOfflineToChargeMs),
                 cumulativeOfflineMs: timing.nextCumulativeOfflineMs,
               },
             },
@@ -298,7 +509,7 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
               metadata: {
                 fieldKey: op.fieldKey,
                 reasons,
-                offlineMs: Math.round(effectiveOfflineMs),
+                offlineMs: Math.round(opOfflineToChargeMs),
               },
             },
           });
@@ -317,6 +528,19 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
             },
           };
         }
+        if ((JSON.stringify(op.value ?? null) ?? '').length > MAX_FIELD_JSON_BYTES) {
+          return {
+            result: {
+              opId: op.opId,
+              entityType: op.entityType,
+              entityId: op.entityId,
+              fieldKey: op.fieldKey,
+              status: 'REJECTED' as const,
+              appliedVersion: currentVersion,
+              reason: 'Operation value exceeds the 32 KB field limit.',
+            },
+          };
+        }
       } else if (op.entityType === 'test_draft') {
         if (userRole !== 'RECRUITER' || !op.entityId.startsWith(`${userId}:`)) {
           return {
@@ -328,6 +552,19 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
               status: 'REJECTED' as const,
               appliedVersion: currentVersion,
               reason: 'Recruiter ownership required for this test draft.',
+            },
+          };
+        }
+        if ((JSON.stringify(op.value ?? null) ?? '').length > MAX_DRAFT_JSON_BYTES) {
+          return {
+            result: {
+              opId: op.opId,
+              entityType: op.entityType,
+              entityId: op.entityId,
+              fieldKey: op.fieldKey,
+              status: 'REJECTED' as const,
+              appliedVersion: currentVersion,
+              reason: 'Test draft field exceeds the 128 KB limit.',
             },
           };
         }

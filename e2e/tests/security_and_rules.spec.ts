@@ -532,5 +532,176 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     await demoPage.getByTestId('sim-laptop-offline-btn').click();
     await expect(demoPage.getByText('Simulated Offline')).toBeVisible();
     await demoCtx.close();
+
+    // 5. Server op payload validation, single-charge offline budget batching, maxAttempts=1 cap, and post-ENDED answer-key unlock
+    const valCandEmail = `sec_rules_${Date.now()}@savepoint.dev`;
+    const valRegRes = await request.post('/api/auth/register', {
+      data: {
+        email: valCandEmail,
+        password: 'password123',
+        name: 'Validation Rules Candidate',
+        deviceId: 'dev-val-1',
+      },
+    });
+    expect(valRegRes.status()).toBe(201);
+    const { token: valCandToken } = (await valRegRes.json()) as { token: string };
+
+    // Recruiter publishes a capped maxAttempts=1 test
+    const rec2Res = await request.post('/api/auth/demo-login', {
+      data: { role: 'RECRUITER', deviceId: 'sec-rec-cap' },
+    });
+    expect(rec2Res.status()).toBe(200);
+    const { token: rec2Token } = (await rec2Res.json()) as { token: string };
+
+    const cappedQuestions = Array.from({ length: 15 }, (_, idx) => ({
+      type: 'SINGLE_CHOICE',
+      prompt: `Validation Cap Question ${idx + 1} checking server integrity enforcement.`,
+      options: ['Alpha', 'Beta', 'Gamma', 'Delta'],
+      correctOption: 'Alpha',
+      marks: 2,
+    }));
+    const capCreateRes = await request.post('/api/recruiter/tests', {
+      headers: { Authorization: `Bearer ${rec2Token}` },
+      data: {
+        title: `Capped Single-Attempt Exam ${Date.now()}`,
+        roleTag: 'Backend',
+        description: 'Tests maxAttempts=1 and post-ENDED key disclosure policy.',
+        durationSec: 1800,
+        offlineBudgetSec: 600,
+        graceSec: 30,
+        maxAttempts: 1,
+        windowStart: new Date(Date.now() - 60_000).toISOString(),
+        windowEnd: new Date(Date.now() + 86_400_000).toISOString(),
+        questions: cappedQuestions,
+      },
+    });
+    expect(capCreateRes.status()).toBe(201);
+    const { test: capTest } = (await capCreateRes.json()) as {
+      test: { id: string; questions: Array<{ id: string }> };
+    };
+    const capPubRes = await request.post(`/api/recruiter/tests/${capTest.id}/publish`, {
+      headers: { Authorization: `Bearer ${rec2Token}` },
+    });
+    expect(capPubRes.status()).toBe(200);
+
+    const capStart1 = await request.post(`/api/tests/${capTest.id}/start`, {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: { deviceId: 'dev-val-1' },
+    });
+    expect(capStart1.status()).toBe(201);
+    const { attempt: capAttempt1 } = (await capStart1.json()) as {
+      attempt: { id: string };
+    };
+
+    // Send 1 invalid foreign questionId + 1 forged option + 2 valid ops in one offline reconnect batch
+    const valOpsRes = await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: {
+        ops: [
+          {
+            opId: `invalid-qid-${Date.now()}`,
+            entityType: 'attempt',
+            entityId: capAttempt1.id,
+            fieldKey: 'answer.nonexistent-question-id',
+            value: 'Alpha',
+            baseVersion: 0,
+            deviceId: 'dev-val-1',
+            epoch: 1,
+            offlineMs: 2500,
+            clientTs: Date.now(),
+          },
+          {
+            opId: `invalid-opt-${Date.now()}`,
+            entityType: 'attempt',
+            entityId: capAttempt1.id,
+            fieldKey: `answer.${capTest.questions[0].id}`,
+            value: 'Forged Option Z',
+            baseVersion: 0,
+            deviceId: 'dev-val-1',
+            epoch: 1,
+            offlineMs: 2500,
+            clientTs: Date.now(),
+          },
+          {
+            opId: `valid-q1-${Date.now()}`,
+            entityType: 'attempt',
+            entityId: capAttempt1.id,
+            fieldKey: `answer.${capTest.questions[0].id}`,
+            value: 'Alpha',
+            baseVersion: 0,
+            deviceId: 'dev-val-1',
+            epoch: 1,
+            offlineMs: 3000,
+            clientTs: Date.now(),
+          },
+          {
+            opId: `valid-q2-${Date.now()}`,
+            entityType: 'attempt',
+            entityId: capAttempt1.id,
+            fieldKey: `answer.${capTest.questions[1].id}`,
+            value: 'Alpha',
+            baseVersion: 0,
+            deviceId: 'dev-val-1',
+            epoch: 1,
+            offlineMs: 2000,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+    expect(valOpsRes.status()).toBe(200);
+    const valOpsData = (await valOpsRes.json()) as {
+      results: Array<{ status: string; reason?: string }>;
+    };
+    expect(valOpsData.results[0].status).toBe('REJECTED');
+    expect(valOpsData.results[1].status).toBe('REJECTED');
+    expect(valOpsData.results[2].status).toBe('APPLIED');
+    expect(valOpsData.results[3].status).toBe('APPLIED');
+
+    // Total offline budget charged should equal sum of batch client offlineMs (2500+2500+3000+2000 = 10000ms) ONCE, not N*serverMeasured
+    const attBeforeSubmit = await request.get(`/api/attempts/${capAttempt1.id}`, {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+    });
+    expect(attBeforeSubmit.status()).toBe(200);
+    const attDetail = (await attBeforeSubmit.json()) as {
+      attempt: { offlineUsedMs: number };
+    };
+    expect(attDetail.attempt.offlineUsedMs).toBe(10_000);
+
+    // Submit attempt while test is still PUBLISHED -> evaluations withheld, retake rejected with 403
+    const capSub = await request.post(`/api/attempts/${capAttempt1.id}/submit`, {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: { deviceId: 'dev-val-1' },
+    });
+    expect(capSub.status()).toBe(200);
+
+    const resWhilePub = await request.get(`/api/attempts/${capAttempt1.id}`, {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+    });
+    expect(resWhilePub.status()).toBe(200);
+    const resWhilePubJson = (await resWhilePub.json()) as { evaluations?: unknown };
+    expect(resWhilePubJson.evaluations).toBeUndefined();
+
+    const blockedRetake = await request.post(`/api/tests/${capTest.id}/start`, {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: { deviceId: 'dev-val-1' },
+    });
+    expect(blockedRetake.status()).toBe(403);
+
+    // Recruiter ends test -> candidate GET /api/attempts/:id unlocks evaluations cleanly
+    const endCapRes = await request.post(`/api/recruiter/tests/${capTest.id}/end`, {
+      headers: { Authorization: `Bearer ${rec2Token}` },
+    });
+    expect(endCapRes.status()).toBe(200);
+
+    const resAfterEnd = await request.get(`/api/attempts/${capAttempt1.id}`, {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+    });
+    expect(resAfterEnd.status()).toBe(200);
+    const resAfterEndJson = (await resAfterEnd.json()) as {
+      evaluations?: Record<string, { expectedAnswer: unknown }>;
+    };
+    expect(resAfterEndJson.evaluations).toBeTruthy();
+    expect(Object.keys(resAfterEndJson.evaluations ?? {}).length).toBe(15);
   });
 });

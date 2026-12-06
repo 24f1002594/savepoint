@@ -31,7 +31,7 @@
 
 ### Scene 4 (2:48 – 3:24) · Recruiter Extends or Ends the Test
 - **Action:** On Recruiter Tests (`/recruiter/tests`), click **+15m** on an active assessment, then click **End**.
-- **Show:** Candidate receives live `test:extended` toast and updated countdown; when ended, candidate sees the plain-language **Assessment closed** dialog explaining exact saved answers submitted, followed by the calm **Result** screen (no answer key ever exposed in Network tab).
+- **Show:** Candidate receives live `test:extended` toast and updated countdown; when ended, candidate sees the plain-language **Assessment closed** dialog explaining exact saved answers submitted, followed by the calm **Result** screen (answer keys & explanations remain withheld while a test is open/published and unlock only once ended).
 
 ### Scene 5 (3:24 – 4:00) · Crash Recovery & State Inspector
 - **Action:** On an active attempt, type a partial short answer while offline, close the tab abruptly, and reopen the URL offline.

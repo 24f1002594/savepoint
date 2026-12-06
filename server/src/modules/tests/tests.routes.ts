@@ -21,8 +21,8 @@ export const testsRouter = Router();
 // Candidate: list published tests (and any ended test where candidate has an attempt).
 // Answer key (`correctOption`) is NEVER selected or returned.
 testsRouter.get('/tests', requireAuth, async (req: AuthedRequest, res) => {
-  await expireOverdueAttempts();
   const userId = req.user!.userId;
+  await expireOverdueAttempts(undefined, userId);
   const tests = await prisma.test.findMany({
     where: {
       OR: [
@@ -48,6 +48,7 @@ testsRouter.get('/tests', requireAuth, async (req: AuthedRequest, res) => {
       status: true,
       offlineBudgetSec: true,
       graceSec: true,
+      maxAttempts: true,
       _count: { select: { questions: true } },
       attempts: {
         where: { candidateId: userId },
@@ -85,6 +86,7 @@ testsRouter.get('/tests', requireAuth, async (req: AuthedRequest, res) => {
     status: t.status,
     offlineBudgetSec: t.offlineBudgetSec,
     graceSec: t.graceSec,
+    maxAttempts: t.maxAttempts,
     questionCount: t._count.questions,
     attempt: t.attempts[0] ?? null,
     attemptCount: t.attempts.length,
@@ -100,7 +102,6 @@ testsRouter.get(
   requireAuth,
   requireRole('RECRUITER'),
   async (req: AuthedRequest, res) => {
-    await expireOverdueAttempts();
     const tests = await prisma.test.findMany({
       where: { createdById: req.user!.userId },
       orderBy: { updatedAt: 'desc' },
@@ -244,6 +245,7 @@ testsRouter.post(
         status: publish ? 'PUBLISHED' : 'DRAFT',
         offlineBudgetSec: data.offlineBudgetSec,
         graceSec: data.graceSec,
+        maxAttempts: data.maxAttempts ?? 1,
         createdById: req.user!.userId,
         questions: {
           create: mapQuestionCreateData(data.questions),
@@ -320,6 +322,7 @@ testsRouter.put(
           windowEnd: new Date(data.windowEnd),
           offlineBudgetSec: data.offlineBudgetSec,
           graceSec: data.graceSec,
+          maxAttempts: data.maxAttempts ?? existing.maxAttempts,
           questions: {
             create: mapQuestionCreateData(data.questions),
           },

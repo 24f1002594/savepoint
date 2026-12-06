@@ -10,6 +10,7 @@
     "e2e"
   ],
   "scripts": {
+    "prepare": "npm run build --workspace=shared",
     "dev": "concurrently -n shared,server,client -c cyan,green,blue \"npm run dev --workspace=shared\" \"npm run dev --workspace=server\" \"npm run dev --workspace=client\"",
     "build": "npm run build --workspace=shared && npm run build --workspace=client && npm run build --workspace=server",
     "start": "npm run start --workspace=server",

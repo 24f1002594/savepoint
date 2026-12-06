@@ -310,9 +310,14 @@ authRouter.post('/refresh', async (req, res) => {
     const session = await prisma.refreshSession.findUnique({
       where: { tokenHash },
     });
+    const withinRotationGrace =
+      session?.revokedReason === 'ROTATED' &&
+      session.revokedAt !== null &&
+      Date.now() - session.revokedAt.getTime() < 4_000;
+
     if (
       !session ||
-      session.revokedAt !== null ||
+      (session.revokedAt !== null && !withinRotationGrace) ||
       session.expiresAt.getTime() <= Date.now()
     ) {
       res.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
@@ -356,7 +361,7 @@ authRouter.post('/refresh', async (req, res) => {
     await prisma.$transaction([
       prisma.refreshSession.update({
         where: { id: session.id },
-        data: { revokedAt: new Date() },
+        data: { revokedAt: new Date(), revokedReason: 'ROTATED' },
       }),
       prisma.refreshSession.create({
         data: {
@@ -380,7 +385,7 @@ authRouter.post('/logout', async (req, res) => {
     try {
       await prisma.refreshSession.updateMany({
         where: { tokenHash: hashToken(cookieToken), revokedAt: null },
-        data: { revokedAt: new Date() },
+        data: { revokedAt: new Date(), revokedReason: 'LOGOUT' },
       });
     } catch {
       // Non-fatal logout cleanup

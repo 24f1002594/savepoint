@@ -47,4 +47,4 @@ flowchart LR
    - `candidate_details.*`, `test_draft.*` → `user-resolves` (three-way merge UI).
    - `attempt.answer.*`, `attempt.flag.*` → `active-device-wins` (current `session_epoch` takes precedence; stale-epoch ops preserved in `conflicts` + `ops_log`).
    - `attempt.deadline_at`, `attempt.status`, `attempt.score` → `server-authoritative`.
-4. **Horizontal scale-out path:** REST endpoints are stateless; Socket.IO scales across multiple Node instances using a Redis pub/sub adapter (`@socket.io/redis-adapter`) keyed by `user:<id>` and `attempt:<id>` rooms.
+4. **Single-process architecture & post-hackathon scale-out path:** The app currently runs as a single Node/Express + Socket.IO service with in-memory presence/rate-limit state against Neon PostgreSQL. Because REST endpoints, JWT auth, and PostgreSQL advisory locks (`pg_advisory_xact_lock`) are already DB-backed/stateless, horizontal scale-out across multiple Node instances post-hackathon requires attaching `@socket.io/redis-adapter` for `user:<id>` and `attempt:<id>` rooms plus a shared Redis rate-limit/presence store.

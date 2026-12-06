@@ -58,8 +58,8 @@ snapshotsRouter.put('/snapshots', apiWriteRateLimiter, requireAuth, async (req: 
 });
 
 snapshotsRouter.get('/snapshots/latest', requireAuth, async (req: AuthedRequest, res) => {
-  await expireOverdueAttempts();
   const userId = req.user!.userId;
+  await expireOverdueAttempts(undefined, userId);
   const currentDeviceId = String(req.query.deviceId || '');
 
   const snapshots = await prisma.sessionSnapshot.findMany({

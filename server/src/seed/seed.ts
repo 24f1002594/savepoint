@@ -876,6 +876,7 @@ async function main() {
           status: 'PUBLISHED',
           offlineBudgetSec: testSpec.offlineBudgetSec,
           graceSec: testSpec.graceSec,
+          maxAttempts: 3,
           createdById: recruiter.id,
           questions: { create: mappedQuestions },
         },
@@ -898,6 +899,7 @@ async function main() {
             status: 'PUBLISHED',
             windowStart,
             windowEnd,
+            maxAttempts: 3,
             questions: { create: mappedQuestions },
           },
         });
@@ -911,6 +913,7 @@ async function main() {
           windowEnd,
           totalMarks,
           passingScore,
+          maxAttempts: 3,
         },
       });
     }

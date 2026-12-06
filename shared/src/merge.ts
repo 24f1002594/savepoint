@@ -126,12 +126,11 @@ export function evaluateFieldOperation(
 
   if (policy === 'active-device-wins') {
     if (op.epoch < currentActiveEpoch) {
-      // If the newer active epoch has NOT touched this specific field yet,
-      // automatically merge the older device's answer so non-conflicting work isn't lost.
+      // Auto-merge only when NO epoch strictly newer than op.epoch has modified this field.
       const untouchedByNewerEpoch =
         currentVersion === 0 ||
         currentUpdatedByEpoch === undefined ||
-        currentUpdatedByEpoch < currentActiveEpoch;
+        currentUpdatedByEpoch <= op.epoch;
 
       if (untouchedByNewerEpoch) {
         return {
@@ -144,13 +143,14 @@ export function evaluateFieldOperation(
         };
       }
 
-      // Newer epoch already edited this field -> active device wins.
+      const blockingEpoch = currentUpdatedByEpoch ?? currentActiveEpoch;
+      // Newer epoch already edited this field -> active/newer device wins.
       return {
         action: 'CONFLICT_ACTIVE_DEVICE_WINS',
         policy,
         nextVersion: currentVersion,
         nextValue: currentValue,
-        reason: `Submitted from an older session (epoch ${op.epoch}); active session epoch ${currentActiveEpoch} answer takes precedence.`,
+        reason: `Submitted from an older session (epoch ${op.epoch}); newer session epoch ${blockingEpoch} answer takes precedence.`,
       };
     }
 

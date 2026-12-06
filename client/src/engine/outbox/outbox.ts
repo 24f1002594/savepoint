@@ -34,6 +34,7 @@ const pendingDrafts = new Map<
 
 let lastOfflineWatermarkMs: number | null = null;
 let flushingPromise: Promise<void> | null = null;
+let reflushRequested = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function resetOfflineWatermark() {
@@ -140,16 +141,35 @@ async function commitToOutbox(params: {
     lastOfflineWatermarkMs = null;
   }
 
+  const existingQueue = await idbGetOutbox();
+  const existingSameField = existingQueue.find(
+    (item) =>
+      item.entityType === params.entityType &&
+      item.entityId === params.entityId &&
+      item.fieldKey === params.fieldKey
+  );
+
+  // Coalesce repeated offline edits to the same field while preserving the original baseVersion
+  // so a single user offline does not self-conflict against their own earlier queued op.
+  const entryBaseVersion = existingSameField ? existingSameField.baseVersion : baseVersion;
+  const combinedOfflineMs = existingSameField
+    ? existingSameField.offlineMs + offlineMs
+    : offlineMs;
+
+  if (existingSameField) {
+    await idbDeleteOutbox(existingSameField.opId);
+  }
+
   const entry: OutboxEntry = {
     opId: `op_${crypto.randomUUID()}`,
     entityType: params.entityType,
     entityId: params.entityId,
     fieldKey: params.fieldKey,
     value: params.value,
-    baseVersion,
+    baseVersion: entryBaseVersion,
     deviceId: store.deviceId,
     epoch: params.epoch,
-    offlineMs,
+    offlineMs: combinedOfflineMs,
     clientTs: Date.now(),
     createdAt: Date.now(),
     retryCount: 0,
@@ -334,121 +354,131 @@ async function processPendingSubmits(): Promise<void> {
 }
 
 export async function flushOutbox(): Promise<void> {
-  if (flushingPromise) return flushingPromise;
+  if (flushingPromise) {
+    reflushRequested = true;
+    return flushingPromise;
+  }
 
   flushingPromise = (async () => {
-    const store = useEngineStore.getState();
-    if (!store.online) {
-      store.setSyncState('offline');
-      return;
-    }
-
-    const queue = await refreshOutboxState();
-    if (queue.length === 0) {
-      await processPendingSubmits();
-      store.setSyncState(
-        store.pendingConflictsCount > 0 ? 'needs_attention' : 'saved'
-      );
-      return;
-    }
-
-    if (retryTimer) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
-    }
-
-    store.setSyncState('syncing');
-    const startedAt = performance.now();
-
-    try {
-      const payloadOps = queue.map(
-        ({ createdAt: _c, retryCount: _r, ...syncOp }) => syncOp
-      );
-
-      const response = await apiFetch<{
-        results: OpBatchResult[];
-        serverTime: string;
-      }>('/api/ops/batch', {
-        method: 'POST',
-        body: JSON.stringify({ ops: payloadOps }),
-      });
-
-      const elapsedMs = Math.round(performance.now() - startedAt);
-      store.setMetric('lastOpLatencyMs', elapsedMs);
-      if (queue.some((q) => q.offlineMs > 0)) {
-        store.setMetric('lastReconcileMs', elapsedMs);
+    do {
+      reflushRequested = false;
+      const store = useEngineStore.getState();
+      if (!store.online) {
+        store.setSyncState('offline');
+        return;
       }
 
-      const db = await getDB();
-      let sawConflict = false;
+      const queue = await refreshOutboxState();
+      if (queue.length === 0) {
+        await processPendingSubmits();
+        store.setSyncState(
+          store.pendingConflictsCount > 0 ? 'needs_attention' : 'saved'
+        );
+        continue;
+      }
 
-      for (const res of response.results) {
-        const queuedOp = queue.find((q) => q.opId === res.opId);
-        if (!queuedOp) continue;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
 
-        const key = entityCompositeKey(
-          res.entityType,
-          res.entityId,
-          res.fieldKey
+      store.setSyncState('syncing');
+      const startedAt = performance.now();
+
+      try {
+        const payloadOps = queue.map(
+          ({ createdAt: _c, retryCount: _r, ...syncOp }) => syncOp
         );
 
-        if (res.status === 'APPLIED' || res.status === 'DUPLICATE') {
-          const existing = await db.get('entities', key);
-          await db.put('entities', {
-            key,
-            entityType: res.entityType,
-            entityId: res.entityId,
-            fieldKey: res.fieldKey,
-            value: existing?.value ?? queuedOp.value,
-            version: res.appliedVersion,
-            flagged: res.flagged,
-            flagReason: res.reason,
-            updatedAt: Date.now(),
-          });
-          await idbDeleteOutbox(res.opId);
-        } else if (res.status === 'CONFLICT') {
-          sawConflict = true;
-          if (res.policy === 'active-device-wins') {
+        const response = await apiFetch<{
+          results: OpBatchResult[];
+          serverTime: string;
+        }>('/api/ops/batch', {
+          method: 'POST',
+          body: JSON.stringify({ ops: payloadOps }),
+        });
+
+        const elapsedMs = Math.round(performance.now() - startedAt);
+        store.setMetric('lastOpLatencyMs', elapsedMs);
+        if (queue.some((q) => q.offlineMs > 0)) {
+          store.setMetric('lastReconcileMs', elapsedMs);
+        }
+
+        const db = await getDB();
+        let sawConflict = false;
+
+        for (const res of response.results) {
+          const queuedOp = queue.find((q) => q.opId === res.opId);
+          if (!queuedOp) continue;
+
+          const key = entityCompositeKey(
+            res.entityType,
+            res.entityId,
+            res.fieldKey
+          );
+
+          if (res.status === 'APPLIED' || res.status === 'DUPLICATE') {
+            const existing = await db.get('entities', key);
             await db.put('entities', {
               key,
               entityType: res.entityType,
               entityId: res.entityId,
               fieldKey: res.fieldKey,
-              value: res.serverValue,
+              value: existing?.value ?? queuedOp.value,
               version: res.appliedVersion,
+              flagged: res.flagged,
+              flagReason: res.reason,
               updatedAt: Date.now(),
             });
+            await idbDeleteOutbox(res.opId);
+          } else if (res.status === 'CONFLICT') {
+            sawConflict = true;
+            if (res.policy === 'active-device-wins') {
+              await db.put('entities', {
+                key,
+                entityType: res.entityType,
+                entityId: res.entityId,
+                fieldKey: res.fieldKey,
+                value: res.serverValue,
+                version: res.appliedVersion,
+                updatedAt: Date.now(),
+              });
+            }
+            await idbDeleteOutbox(res.opId);
+          } else if (res.status === 'REJECTED') {
+            await idbDeleteOutbox(res.opId);
           }
-          await idbDeleteOutbox(res.opId);
-        } else if (res.status === 'REJECTED') {
-          await idbDeleteOutbox(res.opId);
         }
-      }
 
-      await refreshOutboxState();
-      if (sawConflict) {
-        await refreshConflicts();
-      }
-      await processPendingSubmits();
+        await refreshOutboxState();
+        if (sawConflict) {
+          await refreshConflicts();
+        }
+        await processPendingSubmits();
 
-      const latestState = useEngineStore.getState();
-      latestState.setLastSyncAt(Date.now());
-      latestState.setSyncState(
-        latestState.pendingConflictsCount > 0 ? 'needs_attention' : 'saved'
-      );
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Unable to sync pending changes';
-      if (!navigator.onLine) {
-        store.setOnline(false);
-        store.setSyncState('offline');
-      } else {
-        store.setSyncState('error', msg);
-        retryTimer = setTimeout(() => {
-          void flushOutbox();
-        }, 4000);
+        const latestState = useEngineStore.getState();
+        latestState.setLastSyncAt(Date.now());
+        if (!reflushRequested) {
+          latestState.setSyncState(
+            latestState.pendingConflictsCount > 0 ? 'needs_attention' : 'saved'
+          );
+        }
+      } catch (err) {
+        reflushRequested = false;
+        const msg =
+          err instanceof Error ? err.message : 'Unable to sync pending changes';
+        if (!navigator.onLine) {
+          store.setOnline(false);
+          store.setSyncState('offline');
+        } else {
+          store.setSyncState('error', msg);
+          retryTimer = setTimeout(() => {
+            void flushOutbox();
+          }, 4000);
+        }
+        return;
       }
-    }
+    } while (reflushRequested && useEngineStore.getState().online);
   })().finally(() => {
     flushingPromise = null;
   });

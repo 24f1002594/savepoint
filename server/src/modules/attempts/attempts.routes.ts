@@ -190,12 +190,16 @@ export async function finalizeAttemptScore(
 /**
  * Automatically expires abandoned IN_PROGRESS attempts whose deadline + grace period has elapsed.
  */
-export async function expireOverdueAttempts(targetAttemptId?: string): Promise<number> {
+export async function expireOverdueAttempts(
+  targetAttemptId?: string,
+  candidateId?: string
+): Promise<number> {
   const now = new Date();
   const candidates = await prisma.attempt.findMany({
     where: {
       status: 'IN_PROGRESS',
       ...(targetAttemptId ? { id: targetAttemptId } : {}),
+      ...(candidateId ? { candidateId } : {}),
     },
     include: {
       test: { select: { graceSec: true, windowEnd: true } },
@@ -239,9 +243,9 @@ export async function expireOverdueAttempts(targetAttemptId?: string): Promise<n
 
 // Candidate: start or retrieve an attempt
 attemptsRouter.post('/tests/:testId/start', apiWriteRateLimiter, requireAuth, async (req: AuthedRequest, res) => {
-  await expireOverdueAttempts();
   const testId = String(req.params.testId);
   const userId = req.user!.userId;
+  await expireOverdueAttempts(undefined, userId);
   const deviceId = String((req.body as { deviceId?: string }).deviceId || 'unknown');
 
   const test = await prisma.test.findUnique({ where: { id: testId } });
@@ -258,6 +262,13 @@ attemptsRouter.post('/tests/:testId/start', apiWriteRateLimiter, requireAuth, as
   const activeAttempt = existingAttempts.find((a) => a.status === 'IN_PROGRESS');
   if (activeAttempt) {
     res.json({ attempt: activeAttempt });
+    return;
+  }
+
+  if (existingAttempts.length >= test.maxAttempts) {
+    res.status(403).json({
+      error: `Maximum attempts (${test.maxAttempts}) reached for this assessment.`,
+    });
     return;
   }
 
@@ -339,6 +350,7 @@ attemptsRouter.get('/attempts/:id', requireAuth, async (req: AuthedRequest, res)
           status: true,
           offlineBudgetSec: true,
           graceSec: true,
+          maxAttempts: true,
           createdById: true,
           questions: {
             orderBy: { order: 'asc' },
@@ -385,16 +397,23 @@ attemptsRouter.get('/attempts/:id', requireAuth, async (req: AuthedRequest, res)
     select: { id: true, label: true, lastSeenAt: true },
   });
 
+  const attemptCountForTest = await prisma.attempt.count({
+    where: { candidateId: attempt.candidateId, testId: attempt.testId },
+  });
+
   const { createdById: _hidden, ...publicTest } = attempt.test;
   let evaluations: Record<
     string,
     { expectedAnswer: unknown; explanation: string | null }
   > | undefined;
-  if (
+  const isFinalized =
     attempt.status === 'SUBMITTED' ||
     attempt.status === 'EXPIRED' ||
-    attempt.status === 'ENDED_BY_RECRUITER'
-  ) {
+    attempt.status === 'ENDED_BY_RECRUITER';
+  // Prevent answer-key leakage while assessment is still open to retakes/active candidates
+  const canViewAnswerKey =
+    isOwnerRecruiter || attempt.test.status === 'ENDED';
+  if (isFinalized && canViewAnswerKey) {
     const answerKeys = await prisma.question.findMany({
       where: { testId: attempt.testId },
       select: {
@@ -425,6 +444,7 @@ attemptsRouter.get('/attempts/:id', requireAuth, async (req: AuthedRequest, res)
   res.json({
     attempt: {
       ...attempt,
+      attemptCount: attemptCountForTest,
       test: publicTest,
       activeDeviceLabel: activeDevice?.label ?? 'Another device',
     },

@@ -10,24 +10,34 @@ export class ApiError extends Error {
   }
 }
 
+let refreshInFlight: Promise<string | null> | null = null;
+
 async function tryRefreshToken(): Promise<string | null> {
-  try {
-    const res = await fetch('/api/auth/refresh', {
-      method: 'POST',
-      credentials: 'include',
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      authenticated?: boolean;
-      token: string | null;
-      user: AuthUser | null;
-    };
-    if (!data.token || !data.user) return null;
-    useEngineStore.getState().setAuth(data.token, data.user);
-    return data.token;
-  } catch {
-    return null;
-  }
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        authenticated?: boolean;
+        token: string | null;
+        user: AuthUser | null;
+      };
+      if (!data.token || !data.user) return null;
+      useEngineStore.getState().setAuth(data.token, data.user);
+      return data.token;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
 }
 
 export function isEffectivelyOnline(): boolean {

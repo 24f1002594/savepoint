@@ -9,7 +9,7 @@ Use these 5 structured sections directly when building your Google Slides / Powe
 - **Track & Challenge:** Web Development · `SNH-WD-01 (StateSync Web)`
 - **Participant Name:** *[Fill in Full Name]*
 - **Project ID:** *[Fill in issued SNH'26 Project ID]*
-- **Repository & Live Demo:** *[Fill in GitHub URL & deployed URL]*
+- **Live Demo URL (session tunnel) & Repo:** `https://already-perception-parish-mineral.trycloudflare.com` (`/demo` simulator · local `http://localhost:4000` · demo accounts in `README.md`)
 
 ---
 
@@ -37,15 +37,15 @@ Use these 5 structured sections directly when building your Google Slides / Powe
 - **Workflow:** `Frontend (React + IndexedDB + PWA)` → `Backend (Express + Socket.IO + Shared Policy)` → `Database (PostgreSQL + Prisma)`
 - **Frontend:** React 19, TypeScript, Vite, React Router, Zustand, Tailwind CSS + Radix UI/shadcn primitives, Geist Sans & Mono, `idb`, `vite-plugin-pwa`, lazy-loaded recruiter suite.
 - **Backend:** Node.js + Express 5 + Socket.IO; stateless REST API; single Node service serving API, sockets, and built static PWA; server-only MCQ grading (answer key never leaves server).
-- **Database:** PostgreSQL (Neon-ready) with Prisma ORM; 10 tables (`User`, `Device`, `Test`, `Question`, `Attempt`, `EntityField`, `AttemptEvent`, `OpsLog`, `Conflict`, `SessionSnapshot`) + targeted indexes.
+- **Database:** PostgreSQL (Neon-ready) with Prisma ORM; 12 models (`User`, `Device`, `Test`, `Question`, `MediaAsset`, `Attempt`, `EntityField`, `AttemptEvent`, `OpsLog`, `Conflict`, `RefreshSession`, `SessionSnapshot`) + targeted indexes.
 - **APIs & Third-Party Disclosure:** Self-contained REST + Socket.IO; zero external LLM/paid API dependencies; third-party OSS libraries disclosed in `README.md`.
-- **Auth & Authorization:** JWT in memory + `HttpOnly` refresh cookie, `bcrypt` password hashing, `CANDIDATE` / `RECRUITER` role middleware, `express-rate-limit` on auth.
-- **Hosting & Scalability:** Stateless REST + delta ops (`~0.55 KB` snapshots); Socket.IO scales horizontally with `@socket.io/redis-adapter`.
+- **Auth & Authorization:** JWT in memory + rotating `HttpOnly` refresh cookie (`RefreshSession`), signed `savepoint_media` cookies, `bcrypt` password hashing, `CANDIDATE` / `RECRUITER` role middleware, `express-rate-limit` on auth/writes.
+- **Hosting & Scalability:** Single-process Node + Socket.IO (`0.63 KB` snapshots) with PostgreSQL advisory locks; horizontal multi-node Socket.IO (`@socket.io/redis-adapter`) documented as post-hackathon scale-out path.
 - **Performance & Testing:**
-  - `5 ms – 11 ms` in-app snapshot restore; `128 – 205 ms` (median `156 ms`) cold offline reload restore.
+  - `5 ms – 9 ms` in-app snapshot restore; `82 – 88 ms` (median `84 ms`) local / `112 ms` live tunnel cold offline reload restore.
   - `100% (5/5)` repeated offline crash recovery rate.
-  - `6 ms – 25 ms` delta operation sync & offline reconciliation; `41 ms` reconnect + revalidation.
-  - `8/8` shared unit tests, `4/4` server invariant tests, `3/3` Playwright E2E/QA suites passing with `0` console errors.
+  - `8 ms – 16 ms` delta operation sync & offline reconciliation; `39 ms` live-tunnel reconnect + revalidation.
+  - `9/9` shared unit tests, `7/7` server invariant tests, `9/9` Playwright E2E/QA tests across `7` specs passing (`32.1s`, `0` console errors).
 
 ---
 
