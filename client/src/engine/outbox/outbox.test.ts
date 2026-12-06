@@ -16,6 +16,7 @@ interface StoredField {
 interface MockOutboxEntry extends SyncOp {
   createdAt: number;
   retryCount: number;
+  quarantined?: boolean;
 }
 
 const entitiesStore = new Map<string, StoredField>();
@@ -513,5 +514,60 @@ describe('Client Outbox Engine', () => {
     expect(sentOps[1][0].baseVersion).toBe(1);
     expect(sentOps[1][0].value).toBe('Second');
     expect(await refreshOutboxState()).toHaveLength(0);
+  });
+
+  it('quarantines a single-op chunk in IndexedDB after 6 consecutive 500s without deleting it and flushes the next queued op', async () => {
+    const { useEngineStore } = await import('@/engine/store/useEngineStore');
+    const { enqueueFieldChange, flushOutbox, refreshOutboxState } = await import('./outbox');
+
+    apiFetchMock.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url !== '/api/ops/batch') return Promise.resolve({});
+      const body = JSON.parse(String(opts?.body ?? '{}')) as { ops: SyncOp[] };
+      if (body.ops.some((op) => op.fieldKey === 'answer.poison500')) {
+        return Promise.reject(
+          new MockApiError(500, 'Something went wrong. Please try again.')
+        );
+      }
+      return Promise.resolve({
+        results: body.ops.map((op) => ({
+          opId: op.opId,
+          entityType: op.entityType,
+          entityId: op.entityId,
+          fieldKey: op.fieldKey,
+          status: 'APPLIED' as const,
+          appliedVersion: op.baseVersion + 1,
+        })),
+        serverTime: new Date().toISOString(),
+      });
+    });
+
+    useEngineStore.getState().setOnline(false);
+    enqueueFieldChange(
+      { entityType: 'attempt', entityId: 'att-q500', fieldKey: 'answer.poison500', value: 'bad-500', epoch: 1 },
+      true
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    enqueueFieldChange(
+      { entityType: 'attempt', entityId: 'att-q500', fieldKey: 'answer.good2', value: 'healthy-after', epoch: 1 },
+      true
+    );
+    await new Promise((r) => setTimeout(r, 15));
+
+    const poisonEntry = Array.from(outboxStore.values()).find(
+      (e) => e.fieldKey === 'answer.poison500'
+    )!;
+
+    useEngineStore.getState().setOnline(true);
+    // 6 consecutive 500 errors: 3 batch tries -> switches to single-op mode -> 4th, 5th, 6th single-op fail -> quarantine & flush next
+    for (let i = 0; i < 6; i += 1) {
+      await flushOutbox();
+    }
+
+    // Active outbox is now clear because healthy op flushed immediately after poison pill was quarantined
+    expect(await refreshOutboxState()).toHaveLength(0);
+    // Poison op MUST remain stored in IndexedDB with quarantined=true (not deleted)
+    expect(outboxStore.get(poisonEntry.opId)?.quarantined).toBe(true);
+    expect(useEngineStore.getState().rejectedOps['answer.poison500']).toBeDefined();
+    expect(entitiesStore.get('attempt:att-q500:answer.good2')?.version).toBe(1);
   });
 });

@@ -42,6 +42,11 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 const inFlightOpIds = new Set<string>();
 let failedHeadOpId: string | null = null;
 let consecutiveBatchFailures = 0;
+let forceNextBatch503Once = false;
+
+export function armNextBatch503Once() {
+  forceNextBatch503Once = true;
+}
 
 export function resetOfflineWatermark() {
   lastOfflineWatermarkMs = null;
@@ -51,12 +56,14 @@ export function resetOfflineWatermark() {
 export function resetOutboxFailureTracking() {
   failedHeadOpId = null;
   consecutiveBatchFailures = 0;
+  forceNextBatch503Once = false;
   inFlightOpIds.clear();
 }
 
 export async function refreshOutboxState(): Promise<OutboxEntry[]> {
   try {
-    const items = await idbGetOutbox();
+    const all = await idbGetOutbox();
+    const items = all.filter((entry) => !entry.quarantined);
     useEngineStore.getState().setOutboxItems(items);
     return items;
   } catch {
@@ -420,13 +427,18 @@ export async function flushOutbox(): Promise<void> {
 
         try {
           const payloadOps = chunk.map(
-            ({ createdAt: _c, retryCount: _r, ...syncOp }) => syncOp
+            ({ createdAt: _c, retryCount: _r, quarantined: _q, ...syncOp }) => syncOp
           );
+
+          const batchPath = forceNextBatch503Once
+            ? '/api/ops/batch?__demoForce503=1'
+            : '/api/ops/batch';
+          forceNextBatch503Once = false;
 
           const response = await apiFetch<{
             results: OpBatchResult[];
             serverTime: string;
-          }>('/api/ops/batch', {
+          }>(batchPath, {
             method: 'POST',
             body: JSON.stringify({ ops: payloadOps }),
           });
@@ -602,13 +614,19 @@ export async function flushOutbox(): Promise<void> {
             failedHeadOpId === headId ? consecutiveBatchFailures + 1 : 1;
           failedHeadOpId = headId;
 
-          // Only isolate and drop an op on permanent client-side 4xx rejection; never drop ops on 5xx/DB/network faults
-          if (
+          const isPermanentIsolation =
             singleOpMode &&
             chunk.length === 1 &&
             consecutiveBatchFailures >= 4 &&
-            isPermanentClientError
-          ) {
+            isPermanentClientError;
+          const isFiveXxQuarantine =
+            singleOpMode &&
+            chunk.length === 1 &&
+            consecutiveBatchFailures >= 6 &&
+            !isPermanentClientError;
+
+          // Isolate permanent 4xx poison ops after 3+1 tries, or quarantine single-op 5xx poison pills after 6 tries without deleting them
+          if (isPermanentIsolation || isFiveXxQuarantine) {
             const badOp = chunk[0];
             useEngineStore
               .getState()
@@ -616,7 +634,15 @@ export async function flushOutbox(): Promise<void> {
             if (typeof window !== 'undefined') {
               toast.error(`Answer not saved: ${friendlyMsg}`);
             }
-            await idbDeleteOutbox(badOp.opId);
+            if (isFiveXxQuarantine) {
+              await idbPutOutbox({
+                ...badOp,
+                retryCount: consecutiveBatchFailures,
+                quarantined: true,
+              });
+            } else {
+              await idbDeleteOutbox(badOp.opId);
+            }
             await refreshOutboxState();
             failedHeadOpId = null;
             consecutiveBatchFailures = 0;

@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
+import { toast } from 'sonner';
 import { getSimSlot, measureClockOffset } from '@/engine/clock/clock';
-import { flushOutbox, refreshConflicts, resetOfflineWatermark } from '@/engine/outbox/outbox';
+import {
+  armNextBatch503Once,
+  flushOutbox,
+  refreshConflicts,
+  resetOfflineWatermark,
+} from '@/engine/outbox/outbox';
 import { entityCompositeKey, idbPutEntityField } from '@/engine/store/idb';
 import { useEngineStore } from '@/engine/store/useEngineStore';
 
@@ -177,6 +183,17 @@ export function useOnlineLifecycle() {
         } else {
           void handleOnline();
         }
+      } else if (ev.data && ev.data.type === 'savepoint:sim-force-503') {
+        armNextBatch503Once();
+        toast.warning(
+          'Fault injected: next /api/ops/batch request will return HTTP 503 once; queue stays local and retries.'
+        );
+      } else if (ev.data && ev.data.type === 'savepoint:sim-skew-clock') {
+        const current = useEngineStore.getState().clockOffsetMs;
+        useEngineStore.getState().setClockOffsetMs(current + 300_000);
+        toast.info(
+          'Display clock skewed +5 min locally. Server deadline_at & grading remain authoritative.'
+        );
       }
     };
 

@@ -998,5 +998,58 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     };
     expect(meAfterJson.user.college).toBe('Savepoint First Univ');
     expect(meAfterJson.user.name).toBe('Savepoint Recovered Candidate');
+
+    // 8. Phase 1 Poison-Pill Guard: a single op triggering a non-whitelisted server error returns REJECTED,
+    // and the next op in a subsequent request still commits APPLIED cleanly.
+    const poisonRes = await request.post('/api/ops/batch?__testForcePoison=1', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: {
+        ops: [
+          {
+            opId: `poison-1-${Date.now()}`,
+            entityType: 'candidate_details',
+            entityId: meBeforeJson.user.id,
+            fieldKey: 'branch',
+            value: 'Poison Payload',
+            baseVersion: verBranch,
+            deviceId: 'dev-val-1',
+            epoch: 1,
+            offlineMs: 0,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+    expect(poisonRes.status()).toBe(200);
+    const poisonJson = (await poisonRes.json()) as {
+      results: Array<{ status: string; reason?: string }>;
+    };
+    expect(poisonJson.results[0].status).toBe('REJECTED');
+    expect(poisonJson.results[0].reason).not.toMatch(/Synthetic|prisma|stack|error/i);
+
+    const healthyFollowupRes = await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: {
+        ops: [
+          {
+            opId: `poison-followup-${Date.now()}`,
+            entityType: 'candidate_details',
+            entityId: meBeforeJson.user.id,
+            fieldKey: 'branch',
+            value: 'Clean Post-Poison Branch',
+            baseVersion: verBranch,
+            deviceId: 'dev-val-1',
+            epoch: 1,
+            offlineMs: 0,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+    expect(healthyFollowupRes.status()).toBe(200);
+    const followupJson = (await healthyFollowupRes.json()) as {
+      results: Array<{ status: string }>;
+    };
+    expect(followupJson.results[0].status).toBe('APPLIED');
   });
 });

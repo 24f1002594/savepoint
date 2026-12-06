@@ -138,6 +138,7 @@ export const authRateLimiter = rateLimit({
 export const apiWriteRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 240,
+  keyGenerator: (req) => (req as AuthedRequest).user?.userId || req.ip || 'unknown',
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Rate limit exceeded for sync writes. Slow down briefly.' },

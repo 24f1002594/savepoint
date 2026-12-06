@@ -198,6 +198,15 @@ export function AttemptPage() {
     summary: string;
     hasConflicts: boolean;
   } | null>(null);
+  const [restoreDiff, setRestoreDiff] = useState<{
+    questionNumber: number;
+    scrollY: number;
+    cursorStart: number | null;
+    flagsCount: number;
+    pendingOpsCount: number;
+    epoch: number;
+    remainingMinutes: number;
+  } | null>(null);
 
   const isDeviceLocked =
     duplicateTab ||
@@ -452,6 +461,36 @@ export function AttemptPage() {
         }
 
         setMetric('lastRestoreMs', Math.round(performance.now() - t0));
+
+        if (snap) {
+          const restoredFlags = Object.values(nextFlags).filter(Boolean).length;
+          const pendingOps = useEngineStore.getState().outboxItems.length;
+          const hadMeaningfulRestore =
+            snap.step > 0 ||
+            (snap.uiState.scrollY ?? 0) > 0 ||
+            typeof snap.uiState.cursorStart === 'number' ||
+            restoredFlags > 0 ||
+            pendingOps > 0 ||
+            loadedAttempt.sessionEpoch > 1;
+          if (hadMeaningfulRestore) {
+            const remainingMs = Math.max(
+              0,
+              new Date(loadedAttempt.deadlineAt).getTime() - Date.now()
+            );
+            setRestoreDiff({
+              questionNumber: Math.min(snap.step + 1, loadedAttempt.test.questions.length),
+              scrollY: Math.round(snap.uiState.scrollY ?? 0),
+              cursorStart:
+                typeof snap.uiState.cursorStart === 'number'
+                  ? snap.uiState.cursorStart
+                  : null,
+              flagsCount: restoredFlags,
+              pendingOpsCount: pendingOps,
+              epoch: loadedAttempt.sessionEpoch,
+              remainingMinutes: Math.max(0, Math.round(remainingMs / 60_000)),
+            });
+          }
+        }
 
         if (isEffectivelyOnline()) {
           const rev = await apiFetch<RevalidationResponse>(
@@ -816,6 +855,16 @@ export function AttemptPage() {
       setActiveSession({ epoch: res.attempt.sessionEpoch });
       setSupersededByDeviceLabel(null);
       setTakeoverPrompt(null);
+      setRestoreDiff((prev) => ({
+        questionNumber: prev?.questionNumber ?? currentIdxRef.current + 1,
+        scrollY: prev?.scrollY ?? Math.round(window.scrollY || 0),
+        cursorStart: prev?.cursorStart ?? null,
+        flagsCount: Object.values(flags).filter(Boolean).length,
+        pendingOpsCount: useEngineStore.getState().outboxItems.length,
+        epoch: res.attempt.sessionEpoch,
+        remainingMinutes: prev?.remainingMinutes ??
+          Math.max(0, Math.round((new Date(attempt?.deadlineAt ?? Date.now()).getTime() - Date.now()) / 60_000)),
+      }));
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Unable to take over session'
@@ -1507,6 +1556,33 @@ export function AttemptPage() {
             </Button>
           </div>
         </div>
+
+        {restoreDiff && !reconcileBanner && (
+          <div
+            role="status"
+            data-testid="restore-diff-card"
+            className="border-t border-border bg-surface-2 px-3 sm:px-4 py-1.5 text-[11px] sm:text-[12px] text-text-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1"
+          >
+            <span className="font-semibold text-text">Restored state:</span>
+            <span>Q{restoreDiff.questionNumber} <em className="not-italic text-state-saved-fg">(from snapshot)</em></span>
+            <span>Scroll {restoreDiff.scrollY}px <em className="not-italic text-state-saved-fg">(from snapshot)</em></span>
+            {restoreDiff.cursorStart !== null && (
+              <span>Cursor {restoreDiff.cursorStart} <em className="not-italic text-state-saved-fg">(from snapshot)</em></span>
+            )}
+            <span>{restoreDiff.flagsCount} flags <em className="not-italic text-state-saved-fg">(from snapshot)</em></span>
+            <span>{restoreDiff.pendingOpsCount} pending ops <em className="not-italic text-state-saved-fg">(from snapshot)</em></span>
+            <span>Epoch {restoreDiff.epoch} <em className="not-italic text-accent">(from server)</em></span>
+            <span>{restoreDiff.remainingMinutes}m left <em className="not-italic text-accent">(from server)</em></span>
+            <button
+              type="button"
+              onClick={() => setRestoreDiff(null)}
+              aria-label="Dismiss restored state breakdown"
+              className="p-0.5 rounded hover:text-text cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {reconcileBanner && (
           <div

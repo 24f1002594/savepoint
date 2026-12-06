@@ -242,7 +242,7 @@ export async function expireOverdueAttempts(
 }
 
 // Candidate: start or retrieve an attempt
-attemptsRouter.post('/tests/:testId/start', apiWriteRateLimiter, requireAuth, async (req: AuthedRequest, res) => {
+attemptsRouter.post('/tests/:testId/start', requireAuth, apiWriteRateLimiter, async (req: AuthedRequest, res) => {
   const testId = String(req.params.testId);
   const userId = req.user!.userId;
   await expireOverdueAttempts(undefined, userId);

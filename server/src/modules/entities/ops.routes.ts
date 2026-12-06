@@ -871,7 +871,14 @@ async function processOpInTransaction(
   };
 }
 
-opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: AuthedRequest, res) => {
+opsRouter.post('/ops/batch', requireAuth, apiWriteRateLimiter, async (req: AuthedRequest, res) => {
+  const allowDemoFaults =
+    process.env.ENABLE_DEMO_AUTH === 'true' || process.env.NODE_ENV !== 'production';
+  if (allowDemoFaults && req.query?.__demoForce503 === '1') {
+    res.status(503).json({ error: 'Something went wrong. Please try again.' });
+    return;
+  }
+
   const parsed = opsBatchSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid operations batch' });
@@ -947,6 +954,9 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
           // returns REJECTED without rolling back valid ops; transient DB errors abort so client retries.
           await tx.$executeRawUnsafe('SAVEPOINT sp_op');
           try {
+            if (allowDemoFaults && req.query?.__testForcePoison === '1') {
+              throw new Error('Synthetic non-whitelisted failure');
+            }
             const outcome = await processOpInTransaction(tx, op, ctx);
             await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_op');
             txResults.push(outcome.result);
@@ -954,7 +964,12 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
               txBroadcasts.push(outcome.broadcast);
             }
           } catch (opErr) {
-            if (!isDeterministicDataError(opErr)) {
+            if (isTransientDatabaseError(opErr)) {
+              throw opErr;
+            }
+            const isSingleOpBatch = parsed.data.ops.length === 1;
+            const deterministic = isDeterministicDataError(opErr);
+            if (!deterministic && !isSingleOpBatch) {
               throw opErr;
             }
             console.error('[SavePoint Op Rejected]', { opId: op.opId, fieldKey: op.fieldKey, opErr });
@@ -967,7 +982,9 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
               fieldKey: op.fieldKey,
               status: 'REJECTED',
               appliedVersion: 0,
-              reason: 'Response contains unsupported formatting or characters. Please review and try again.',
+              reason: deterministic
+                ? 'Response contains unsupported formatting or characters. Please review and try again.'
+                : 'This change could not be processed and was isolated so later edits remain safe.',
             });
           }
         }

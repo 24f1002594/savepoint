@@ -6,7 +6,7 @@ SNH'26 · SpectoV National Hackathon · Web Development Track · Challenge `SNH-
 SavePoint solves dropped connections, device switches, and browser crashes across stateful web workflows by pairing per-field versioned PostgreSQL/IndexedDB sync with per-device session snapshots. It powers **one StateSync engine across three host workflows**: **(1)** timed candidate assessments (`/attempt/:id`), **(2)** candidate intake/pre-test forms (`/pretest/:testId`), and **(3)** the 4-step recruiter test builder (`/recruiter/builder`).
 
 - **Source Repository:** `https://github.com/24f1002594/savepoint`
-- **Live Demo URL (session tunnel):** `https://already-perception-parish-mineral.trycloudflare.com` (Render blueprint in [render.yaml](render.yaml) · local `http://localhost:4000`)
+- **Live Demo URL (session tunnel):** `https://already-perception-parish-mineral.trycloudflare.com` (Render blueprint in [render.yaml](render.yaml) · local `http://localhost:4000`; note: if hosted on a free tier, first cold load may take 30 to 60 seconds)
 - **Built-In Two-Device Judge Simulator:** `/demo` (or tap **"Open two-device demo"** on `/signin`)
 
 ### Judge Quick Path (2 Minutes)
@@ -107,7 +107,7 @@ savepoint/
   docs/     Master plan, engine rules sheet (rules.md), architecture diagram (architecture.md)
 ```
 
-See [docs/architecture.md](docs/architecture.md) and [docs/rules.md](docs/rules.md) for detailed design specifications.
+See [docs/architecture.md](docs/architecture.md), [docs/rules.md](docs/rules.md), [docs/statesync-contract.md](docs/statesync-contract.md), and [docs/loadtest.md](docs/loadtest.md) for detailed design, contract, and concurrency benchmark specifications.
 
 ---
 
@@ -128,8 +128,16 @@ npm run test:e2e   # Playwright two-device E2E + 3-way merge + 5x crash benchmar
 | Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `8 ms` (Device B) / `17 ms` (Device A reconcile) |
 | Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `17 ms` flush / `51 ms` full reconnect revalidate |
 | Session snapshot payload size | `0.64 KB` |
-| Automated unit & E2E verification (`vitest` + `playwright`) | `10/10` shared + `7/7` server + `5/5` client (`22/22`); `9/9` E2E specs (`36.5s`) |
-| Lighthouse & Design QA (`/signin`, `360px`/`768px`/`1280px`, Light/Dark) | Lighthouse `100` Perf / `100` A11y / `100` Best Practices / `100` SEO; `0` overflow, `0` console errors |
+| Automated unit & E2E verification (`vitest` + `playwright`) | `11/11` shared (incl. 300-sequence property test) + `7/7` server + `6/6` client (`24/24`); `9/9` E2E specs (`36.1s`) |
+| 100-candidate concurrency load test (`scripts/loadtest.mjs`, local PG) | `3,000` 25-op batches (`75,000` ops) in `61.94s` · `48.4 req/s` (`1,210.8 ops/s`) · `p95 = 59.8 ms` · `0.00%` error |
+| Responsive & Design QA (`/signin`..`/recruiter`, `360px`/`768px`/`1280px`, Light/Dark) | `0px` horizontal overflow, `0` console errors, full keyboard navigation |
+
+### Production Hardening Status
+- **Per-user sync rate limiting & poison-pill isolation:** Done (`apiWriteRateLimiter` keyed per `userId`, Postgres `SAVEPOINT` single-op rejection, client 6-strike IDB quarantine).
+- **Readiness probe & Render deployment blueprint:** Done (`/api/ready` checks PostgreSQL connectivity; `render.yaml` healthcheck configured).
+- **Database connection pooling (`PgBouncer` / Neon pooler):** Planned (configured via pooled `DATABASE_URL` in production).
+- **Multi-node WebSockets (`@socket.io/redis-adapter`) & shared Redis rate-limit store:** Planned for horizontal multi-instance scaling.
+- **Automated Postgres backups, structured JSON logging & Sentry error tracking:** Planned for production ops rollout.
 
 ### UI & Design System Showcase
 Visit `/docs/design` in the running app to inspect live tokens, typography, all 7 `StatePill` states, and primitives. Screenshots from the automated QA run are stored in `docs/screenshots/`:

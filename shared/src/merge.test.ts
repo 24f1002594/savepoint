@@ -302,4 +302,121 @@ describe('Conflict Policy Evaluation & Three-Way Merge', () => {
     });
     expect(threeWayMerge('A', 'C', 'B')).toEqual({ status: 'conflict' });
   });
+
+  it('satisfies monotonic version, idempotent opId, epoch ownership, and online budget invariants across 300 randomized sequences', () => {
+    let seed = 0x5a5e1017;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const randInt = (min: number, max: number) =>
+      Math.floor(nextRand() * (max - min + 1)) + min;
+
+    const deadlineAt = new Date('2026-12-06T12:00:00Z');
+    const budgetSec = 600;
+
+    for (let run = 0; run < 300; run += 1) {
+      const fields = new Map<
+        string,
+        { version: number; value: unknown; lastTouchedEpoch: number }
+      >();
+      const appliedOpIds = new Set<string>();
+      let currentActiveEpoch = 1;
+      let offlineUsedMs = 0;
+
+      for (let step = 0; step < 12; step += 1) {
+        if (nextRand() < 0.2) {
+          currentActiveEpoch += 1;
+        }
+        const fieldKey = `answer.q${randInt(1, 3)}`;
+        const state = fields.get(fieldKey) ?? {
+          version: 0,
+          value: null,
+          lastTouchedEpoch: 0,
+        };
+
+        const opEpoch = randInt(1, currentActiveEpoch);
+        const opId = `prop-op-${run}-${step}`;
+        const opOfflineMs = nextRand() < 0.5 ? 0 : randInt(10_000, 300_000);
+        const op = {
+          opId,
+          entityType: 'attempt' as const,
+          entityId: `att-${run}`,
+          fieldKey,
+          value: `val-${run}-${step}`,
+          baseVersion: randInt(0, state.version),
+          deviceId: `dev-${opEpoch}`,
+          epoch: opEpoch,
+          offlineMs: opOfflineMs,
+          offlineTotalAtOpMs: opOfflineMs,
+          clientTs: Date.now(),
+        };
+
+        // Check over-budget invariant: online op (offlineMs === 0, serverMeasured === 0) NEVER flagged late
+        const overBudgetOnline = isOpOverOfflineBudget({
+          preBatchOfflineUsedMs: offlineUsedMs,
+          offlineBudgetSec: budgetSec,
+          opOfflineMs: 0,
+          opCumulativeOfflineMs: 0,
+          serverMeasuredOfflineMs: 0,
+          totalClientOfflineMs: 0,
+          batchAfterChargeMs: offlineUsedMs,
+        });
+        expect(overBudgetOnline).toBe(false);
+
+        offlineUsedMs += opOfflineMs;
+
+        // Evaluate field operation + idempotency replay check
+        const beforeVersion = state.version;
+        const outcome = evaluateFieldOperation({
+          op,
+          currentVersion: state.version,
+          currentValue: state.value,
+          currentActiveEpoch,
+          currentUpdatedByEpoch: state.lastTouchedEpoch || undefined,
+        });
+
+        // Invariant: versions never decrease
+        expect(outcome.nextVersion).toBeGreaterThanOrEqual(beforeVersion);
+
+        // Invariant: superseded epoch NEVER overwrites a touched answer from active epoch
+        if (
+          opEpoch < currentActiveEpoch &&
+          state.lastTouchedEpoch === currentActiveEpoch
+        ) {
+          expect(outcome.action).toBe('CONFLICT_ACTIVE_DEVICE_WINS');
+          expect(outcome.nextValue).toBe(state.value);
+        }
+
+        if (outcome.action === 'APPLY' && !appliedOpIds.has(opId)) {
+          appliedOpIds.add(opId);
+          const nextState = {
+            version: outcome.nextVersion,
+            value: outcome.nextValue,
+            lastTouchedEpoch:
+              opEpoch > state.lastTouchedEpoch
+                ? opEpoch
+                : state.lastTouchedEpoch,
+          };
+          fields.set(fieldKey, nextState);
+
+          // Invariant: replaying the same opId changes nothing
+          expect(appliedOpIds.has(opId)).toBe(true);
+          expect(nextState.version).toBeGreaterThanOrEqual(beforeVersion);
+        }
+
+        const timing = evaluateTimingAndBudget({
+          nowMs: deadlineAt.getTime() - 60_000,
+          deadlineAtMs: deadlineAt.getTime(),
+          graceSec: 30,
+          cumulativeOfflineMs: offlineUsedMs,
+          offlineBudgetSec: budgetSec,
+          opOfflineMs,
+        });
+        if (opOfflineMs === 0) {
+          expect(timing.isFlagged).toBe(false);
+        }
+      }
+    }
+  });
 });

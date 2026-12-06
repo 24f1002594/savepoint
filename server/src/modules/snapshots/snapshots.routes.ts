@@ -8,7 +8,7 @@ import { expireOverdueAttempts } from '../attempts/attempts.routes.js';
 
 export const snapshotsRouter = Router();
 
-snapshotsRouter.put('/snapshots', apiWriteRateLimiter, requireAuth, async (req: AuthedRequest, res) => {
+snapshotsRouter.put('/snapshots', requireAuth, apiWriteRateLimiter, async (req: AuthedRequest, res) => {
   const parsed = snapshotPutSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid snapshot' });

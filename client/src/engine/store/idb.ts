@@ -21,6 +21,7 @@ export interface StoredEntityField {
 export interface OutboxEntry extends SyncOp {
   createdAt: number;
   retryCount: number;
+  quarantined?: boolean;
 }
 
 export interface StoredSnapshot extends SessionSnapshotPayload {

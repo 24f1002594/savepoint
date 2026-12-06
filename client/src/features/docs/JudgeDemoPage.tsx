@@ -4,14 +4,19 @@ import {
   ArrowLeft,
   CheckCircle2,
   Circle,
+  Clock,
   CloudOff,
+  Copy,
+  Flame,
   Laptop,
   RefreshCw,
+  ServerCrash,
   Smartphone,
   Wifi,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { isInspectorEnabled } from '@/lib/debugFlags';
 
 export function JudgeDemoPage() {
   const navigate = useNavigate();
@@ -20,12 +25,20 @@ export function JudgeDemoPage() {
 
   const [laptopOffline, setLaptopOffline] = useState(false);
   const [tabletOffline, setTabletOffline] = useState(false);
+  const [drop30SecRemaining, setDrop30SecRemaining] = useState(0);
+  const dropTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [checklist, setChecklist] = useState({
     laptopStarted: false,
     laptopDroppedOffline: false,
     tabletResumed: false,
     laptopReconciled: false,
   });
+
+  useEffect(() => {
+    return () => {
+      if (dropTimerRef.current) clearInterval(dropTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
@@ -69,20 +82,55 @@ export function JudgeDemoPage() {
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  const toggleDeviceOffline = (slot: 'laptop' | 'tablet') => {
-    const isLaptop = slot === 'laptop';
-    const nextOffline = isLaptop ? !laptopOffline : !tabletOffline;
-    if (isLaptop) {
-      setLaptopOffline(nextOffline);
-    } else {
-      setTabletOffline(nextOffline);
-    }
+  const setSlotOffline = (slot: 'laptop' | 'tablet', offline: boolean) => {
+    if (slot === 'laptop') setLaptopOffline(offline);
+    else setTabletOffline(offline);
 
-    const frame = isLaptop ? laptopRef.current : tabletRef.current;
+    const frame = slot === 'laptop' ? laptopRef.current : tabletRef.current;
     frame?.contentWindow?.postMessage(
-      { type: 'savepoint:sim-offline', offline: nextOffline },
+      { type: 'savepoint:sim-offline', offline },
       window.location.origin
     );
+  };
+
+  const toggleDeviceOffline = (slot: 'laptop' | 'tablet') => {
+    const nextOffline = slot === 'laptop' ? !laptopOffline : !tabletOffline;
+    setSlotOffline(slot, nextOffline);
+  };
+
+  const triggerDrop30sAndRestore = () => {
+    if (dropTimerRef.current) clearInterval(dropTimerRef.current);
+    setSlotOffline('laptop', true);
+    setDrop30SecRemaining(30);
+    dropTimerRef.current = setInterval(() => {
+      setDrop30SecRemaining((prev) => {
+        if (prev <= 1) {
+          if (dropTimerRef.current) clearInterval(dropTimerRef.current);
+          dropTimerRef.current = null;
+          setSlotOffline('laptop', false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  };
+
+  const sendFaultToLaptop = (type: 'savepoint:sim-force-503' | 'savepoint:sim-skew-clock') => {
+    laptopRef.current?.contentWindow?.postMessage({ type }, window.location.origin);
+  };
+
+  const openDuplicateTabGuard = () => {
+    let targetPath = '/home';
+    try {
+      const href = laptopRef.current?.contentWindow?.location?.pathname;
+      if (href && href.startsWith('/')) {
+        targetPath = href;
+      }
+    } catch {
+      targetPath = '/home';
+    }
+    const url = `${targetPath}${targetPath.includes('?') ? '&' : '?'}sim=laptop`;
+    window.open(url, '_blank', 'noopener');
   };
 
   const reloadDeviceFrame = (slot: 'laptop' | 'tablet') => {
@@ -196,6 +244,59 @@ export function JudgeDemoPage() {
           );
         })}
       </div>
+
+      {isInspectorEnabled() && (
+        <div
+          data-testid="break-it-panel"
+          className="border-b border-border bg-surface px-4 sm:px-6 py-2 text-[12px] flex flex-wrap items-center gap-2"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold text-text mr-1">
+            <Flame className="h-3.5 w-3.5 text-state-attention-fg" />
+            <span>Break It (Laptop A):</span>
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={drop30SecRemaining > 0}
+            onClick={triggerDrop30sAndRestore}
+            data-testid="break-drop-30s-btn"
+          >
+            <CloudOff className="h-3.5 w-3.5" />
+            <span>
+              {drop30SecRemaining > 0
+                ? `Auto-restoring in ${drop30SecRemaining}s`
+                : 'Drop 30s & auto-restore'}
+            </span>
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => sendFaultToLaptop('savepoint:sim-force-503')}
+            data-testid="break-force-503-btn"
+          >
+            <ServerCrash className="h-3.5 w-3.5" />
+            <span>Force next batch 503 once</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => sendFaultToLaptop('savepoint:sim-skew-clock')}
+            data-testid="break-skew-clock-btn"
+          >
+            <Clock className="h-3.5 w-3.5" />
+            <span>Skew clock +5m</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={openDuplicateTabGuard}
+            data-testid="break-dup-tab-btn"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            <span>Open duplicate tab guard</span>
+          </Button>
+        </div>
+      )}
 
       <main
         id="main-content"
