@@ -131,6 +131,7 @@ npm run test:e2e   # Playwright two-device E2E + 3-way merge + 5x crash benchmar
 | Automated unit & E2E verification (`vitest` + `playwright`) | `11/11` shared (incl. 300-sequence property test) + `7/7` server + `6/6` client (`24/24`); `9/9` E2E specs (`36.1s`) |
 | 100-candidate concurrency load test (`scripts/loadtest.mjs`, local PG) | `3,000` 25-op batches (`75,000` ops) in `61.94s` · `48.4 req/s` (`1,210.8 ops/s`) · `p95 = 59.8 ms` · `0.00%` error |
 | Responsive & Design QA (`/signin`..`/recruiter`, `360px`/`768px`/`1280px`, Light/Dark) | `0px` horizontal overflow, `0` console errors, full keyboard navigation |
+| Lighthouse audit (`/signin`, production build) | `100` Performance · `100` Accessibility · `100` Best Practices · `100` SEO ([screenshot](docs/screenshots/lighthouse.png)) |
 
 ### Production Hardening Status
 - **Per-user sync rate limiting & poison-pill isolation:** Done (`apiWriteRateLimiter` keyed per `userId`, Postgres `SAVEPOINT` single-op rejection, client 6-strike IDB quarantine).
@@ -147,6 +148,7 @@ Visit `/docs/design` in the running app to inspect live tokens, typography, all 
 - [Three-Way Conflict Merge](docs/screenshots/05-three-way-merge.png)
 - [Recruiter Assessments](docs/screenshots/06-recruiter-tests.png) · [Audit Event Timeline](docs/screenshots/07-recruiter-timeline.png)
 - [State Inspector Drawer](docs/screenshots/08-state-inspector.png) · [Design System Page](docs/screenshots/09-design-system.png)
+- [Verified Test & Load Output](docs/screenshots/test-output.png) · [Lighthouse 100/100/100/100 Audit](docs/screenshots/lighthouse.png)
 
 ---
 

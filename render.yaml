@@ -5,7 +5,7 @@ services:
     plan: free
     buildCommand: npm install --include=dev && npm run build && npx prisma generate --schema server/prisma/schema.prisma
     startCommand: npx prisma db push --schema server/prisma/schema.prisma && npm run db:seed && npm run start
-    healthCheckPath: /api/health
+    healthCheckPath: /api/ready
     envVars:
       - key: NODE_ENV
         value: production
