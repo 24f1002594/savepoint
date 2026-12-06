@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
+  CheckCircle2,
+  Circle,
   CloudOff,
   Laptop,
   RefreshCw,
@@ -18,12 +20,65 @@ export function JudgeDemoPage() {
 
   const [laptopOffline, setLaptopOffline] = useState(false);
   const [tabletOffline, setTabletOffline] = useState(false);
+  const [checklist, setChecklist] = useState({
+    laptopStarted: false,
+    laptopDroppedOffline: false,
+    tabletResumed: false,
+    laptopReconciled: false,
+  });
+
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      const msg = ev.data as {
+        type?: string;
+        slot?: string;
+        path?: string;
+        online?: boolean;
+        epoch?: number;
+        outboxCount?: number;
+      };
+      if (msg?.type !== 'savepoint:demo-telemetry') return;
+
+      setChecklist((prev) => {
+        const next = { ...prev };
+        if (msg.slot === 'laptop') {
+          if (msg.path?.startsWith('/attempt/')) {
+            next.laptopStarted = true;
+          }
+          if (msg.online === false) {
+            next.laptopDroppedOffline = true;
+          }
+          if (prev.laptopDroppedOffline && msg.online === true && (msg.outboxCount ?? 0) === 0) {
+            next.laptopReconciled = true;
+          }
+        }
+        if (msg.slot === 'tablet' && msg.path?.startsWith('/attempt/') && (msg.epoch ?? 1) >= 2) {
+          next.tabletResumed = true;
+        }
+        return next;
+      });
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
 
   const toggleDeviceOffline = (slot: 'laptop' | 'tablet') => {
     const isLaptop = slot === 'laptop';
     const nextOffline = isLaptop ? !laptopOffline : !tabletOffline;
-    if (isLaptop) setLaptopOffline(nextOffline);
-    else setTabletOffline(nextOffline);
+    if (isLaptop) {
+      setLaptopOffline(nextOffline);
+      if (nextOffline) {
+        setChecklist((prev) => ({ ...prev, laptopDroppedOffline: true }));
+      } else {
+        setChecklist((prev) => ({
+          ...prev,
+          laptopReconciled: prev.laptopDroppedOffline ? true : prev.laptopReconciled,
+        }));
+      }
+    } else {
+      setTabletOffline(nextOffline);
+    }
 
     const frame = isLaptop ? laptopRef.current : tabletRef.current;
     frame?.contentWindow?.postMessage(
@@ -46,9 +101,38 @@ export function JudgeDemoPage() {
     } catch {
       // Non-fatal
     }
+    setChecklist({
+      laptopStarted: false,
+      laptopDroppedOffline: false,
+      tabletResumed: false,
+      laptopReconciled: false,
+    });
     reloadDeviceFrame('laptop');
     reloadDeviceFrame('tablet');
   };
+
+  const guidedSteps = [
+    {
+      key: 'laptopStarted' as const,
+      num: 1,
+      label: 'Laptop A signed in & started attempt',
+    },
+    {
+      key: 'laptopDroppedOffline' as const,
+      num: 2,
+      label: 'Laptop A offline (local edits queued)',
+    },
+    {
+      key: 'tabletResumed' as const,
+      num: 3,
+      label: 'Tablet B resumed & took over epoch',
+    },
+    {
+      key: 'laptopReconciled' as const,
+      num: 4,
+      label: 'Laptop A reconnected & reconciled',
+    },
+  ];
 
   return (
     <div className="min-h-screen bg-bg flex flex-col">
@@ -85,19 +169,36 @@ export function JudgeDemoPage() {
         </Button>
       </header>
 
-      <div className="border-b border-border bg-surface-2 px-4 sm:px-6 py-2.5 text-[12px] text-text-2 flex flex-wrap items-center gap-x-6 gap-y-1">
-        <span>
-          <strong className="text-text">1.</strong> Click <em>Try as candidate</em> on <strong>Laptop A</strong> and start an assessment
-        </span>
-        <span>
-          <strong className="text-text">2.</strong> Click <em>Drop Offline</em> on Laptop A and answer Q1–Q2
-        </span>
-        <span>
-          <strong className="text-text">3.</strong> Click <em>Try as candidate</em> on <strong>Tablet B</strong> → resume exact question &amp; take over epoch
-        </span>
-        <span>
-          <strong className="text-text">4.</strong> Reconnect Laptop A → verify outbox sync &amp; untouched-answer auto-merge
-        </span>
+      <div
+        data-testid="demo-guided-checklist"
+        className="border-b border-border bg-surface-2 px-4 sm:px-6 py-2.5 text-[12px] flex flex-wrap items-center gap-2.5 sm:gap-3"
+      >
+        {guidedSteps.map((step) => {
+          const done = checklist[step.key];
+          return (
+            <button
+              key={step.key}
+              type="button"
+              onClick={() =>
+                setChecklist((prev) => ({ ...prev, [step.key]: !prev[step.key] }))
+              }
+              className={`inline-flex items-center gap-1.5 rounded-pill border px-2.5 py-1 transition-colors cursor-pointer ${
+                done
+                  ? 'border-state-saved-fg/40 bg-state-saved-bg text-state-saved-fg font-medium'
+                  : 'border-border bg-surface text-text-2 hover:text-text'
+              }`}
+            >
+              {done ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+              ) : (
+                <Circle className="h-3.5 w-3.5 shrink-0 text-text-3" strokeWidth={1.75} />
+              )}
+              <span>
+                {step.num}. {step.label}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       <main

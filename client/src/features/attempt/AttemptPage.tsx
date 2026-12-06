@@ -12,6 +12,8 @@ import {
   HelpCircle,
   LayoutGrid,
   ShieldAlert,
+  SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { countWords, type RevalidationResponse } from '@savepoint/shared';
@@ -128,6 +130,7 @@ function parseMultiAnswer(raw: string | undefined): string[] {
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
+// === 1. STATE, REFS & DEVICE LOCK GUARD ===
 export function AttemptPage() {
   const { attemptId } = useParams<{ attemptId: string }>();
   const navigate = useNavigate();
@@ -137,6 +140,8 @@ export function AttemptPage() {
     deviceLabel,
     offlineUsedMs,
     offlineBudgetSec,
+    inspectorOpen,
+    setInspectorOpen,
     supersededByDeviceLabel,
     setSupersededByDeviceLabel,
     setOfflineTracking,
@@ -168,6 +173,17 @@ export function AttemptPage() {
   const [revalidationNotice, setRevalidationNotice] =
     useState<RevalidationResponse | null>(null);
   const [takingOver, setTakingOver] = useState(false);
+  const [supersededCooldownSec, setSupersededCooldownSec] = useState(0);
+  const [reconcileBanner, setReconcileBanner] = useState<{
+    summary: string;
+    hasConflicts: boolean;
+  } | null>(null);
+
+  const isDeviceLocked =
+    duplicateTab ||
+    Boolean(takeoverPrompt) ||
+    Boolean(supersededByDeviceLabel) ||
+    Boolean(revalidationNotice);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const currentIdxRef = useRef(0);
@@ -178,6 +194,39 @@ export function AttemptPage() {
   const questions = attempt?.test.questions ?? [];
   const currentQuestion = questions[currentIdx] ?? null;
 
+  useEffect(() => {
+    if (!supersededByDeviceLabel) {
+      setSupersededCooldownSec(0);
+      return;
+    }
+    setSupersededCooldownSec(3);
+    const id = setInterval(() => {
+      setSupersededCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [supersededByDeviceLabel]);
+
+  useEffect(() => {
+    const onReconcile = (ev: Event) => {
+      const custom = ev as CustomEvent<{
+        summary?: string;
+        entityIds?: string[];
+        hasConflicts?: boolean;
+      }>;
+      if (!custom.detail?.summary) return;
+      if (attemptId && custom.detail.entityIds && !custom.detail.entityIds.includes(attemptId)) {
+        return;
+      }
+      setReconcileBanner({
+        summary: custom.detail.summary,
+        hasConflicts: Boolean(custom.detail.hasConflicts),
+      });
+    };
+    window.addEventListener('savepoint:reconcile-summary', onReconcile);
+    return () => window.removeEventListener('savepoint:reconcile-summary', onReconcile);
+  }, [attemptId]);
+
+  // === 2. SNAPSHOT CAPTURE & STATE RESTORE ===
   const saveContextSnapshot = useCallback(
     (
       stepOverride?: number,
@@ -227,6 +276,7 @@ export function AttemptPage() {
           flaggedCount: flaggedIds.length,
           flaggedQuestionIds: flaggedIds,
           unsavedCount: useEngineStore.getState().outboxItems.length,
+          offlineUsedMs: useEngineStore.getState().offlineUsedMs,
         },
         syncRemote,
         keepalive,
@@ -434,6 +484,7 @@ export function AttemptPage() {
     };
   }, [attemptId, deviceId, setActiveSession, setMetric, setOfflineTracking]);
 
+  // === 3. SYNC EVENTS, HEARTBEAT & ONLINE REVALIDATION ===
   // Listen to live socket events
   useEffect(() => {
     return subscribeSocketEvents((event, payload) => {
@@ -630,7 +681,9 @@ export function AttemptPage() {
     }, 1500);
   };
 
+  // === 4. ANSWER/FLAG HANDLERS, TAKEOVER & SUBMIT ===
   const selectQuestion = (idx: number) => {
+    if (isDeviceLocked) return;
     const bounded = Math.min(Math.max(0, idx), questions.length - 1);
     setViewMode('question');
     setCurrentIdx(bounded);
@@ -654,6 +707,7 @@ export function AttemptPage() {
   };
 
   const enterReviewMode = () => {
+    if (isDeviceLocked) return;
     void flushPendingDebounces();
     setViewMode('review');
     saveContextSnapshot(currentIdx, true, 'review');
@@ -664,7 +718,7 @@ export function AttemptPage() {
     value: string,
     immediate = false
   ) => {
-    if (!attemptId || !attempt) return;
+    if (!attemptId || !attempt || isDeviceLocked) return;
     setAnswers((prev) => ({ ...prev, [questionId]: value }));
     enqueueFieldChange(
       {
@@ -681,7 +735,7 @@ export function AttemptPage() {
 
   const handleToggleFlag = useCallback(
     (questionId: string) => {
-      if (!attemptId || !attempt) return;
+      if (!attemptId || !attempt || isDeviceLocked) return;
       const nextVal = !flags[questionId];
       setFlags((prev) => ({ ...prev, [questionId]: nextVal }));
       enqueueFieldChange(
@@ -696,7 +750,7 @@ export function AttemptPage() {
       );
       scheduleIdleSnapshot();
     },
-    [attemptId, attempt, flags]
+    [attemptId, attempt, flags, isDeviceLocked]
   );
 
   const handleConfirmTakeover = async () => {
@@ -773,9 +827,11 @@ export function AttemptPage() {
     }
   };
 
-  // Keyboard shortcuts (disabled while typing inside text inputs)
+  // === 5. KEYBOARD SHORTCUTS & VALIDATION SUMMARY ===
+  // Keyboard shortcuts (disabled while typing inside text inputs or locked)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isDeviceLocked) return;
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
@@ -964,7 +1020,7 @@ export function AttemptPage() {
                     ? 'Enter a whole number'
                     : 'Write your response'}
           </span>
-          <span className="tabular-nums text-[11px] sm:text-[13px]">
+          <span className="tabular-nums text-[12px] sm:text-[13px]">
             {isAnswered ? 'Saved' : 'Not answered'}
           </span>
         </div>
@@ -1040,7 +1096,7 @@ export function AttemptPage() {
                     </span>
 
                     {checked ? (
-                      <span className="shrink-0 rounded-[6px] bg-state-saved-fg px-2 sm:px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                      <span className="shrink-0 rounded-[6px] bg-state-saved-fg px-2 sm:px-2.5 py-0.5 text-[12px] font-semibold text-white">
                         Selected
                       </span>
                     ) : (
@@ -1064,6 +1120,7 @@ export function AttemptPage() {
                 id={`integer-answer-${q.id}`}
                 type="text"
                 inputMode="numeric"
+                autoComplete="off"
                 placeholder="Enter whole number…"
                 value={selectedAnswer}
                 onFocus={() => {
@@ -1285,7 +1342,7 @@ export function AttemptPage() {
               data-testid={`flag-question-btn-${q.order}`}
               aria-label={isFlagged ? `Unflag Question ${q.order}` : `Flag Question ${q.order}`}
               className={cn(
-                'inline-flex items-center gap-1 sm:gap-1.5 rounded-pill px-2 sm:px-2.5 py-0.5 sm:py-1 text-[11px] sm:text-[12px] font-medium transition-colors cursor-pointer',
+                'inline-flex items-center gap-1 sm:gap-1.5 rounded-pill px-2 sm:px-2.5 py-0.5 sm:py-1 text-[12px] font-medium transition-colors cursor-pointer',
                 isFlagged
                   ? 'bg-state-offline-bg text-state-offline-fg'
                   : 'text-text-3 hover:bg-surface-2 hover:text-text'
@@ -1319,6 +1376,7 @@ export function AttemptPage() {
     );
   };
 
+  // === 6. RENDER ===
   return (
     <div className="min-h-screen bg-bg flex flex-col">
       {/* Exam Mode Header */}
@@ -1344,10 +1402,24 @@ export function AttemptPage() {
 
           <div className="flex shrink-0 sm:flex-1 items-center justify-end gap-1.5 sm:gap-2">
             <StatePill />
+            {isInspectorEnabled() && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 px-2 text-[12px]"
+                onClick={() => setInspectorOpen(!inspectorOpen)}
+                aria-label="Toggle State Inspector"
+                data-testid="attempt-inspector-btn"
+              >
+                <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
+                <span className="hidden lg:inline">Inspector</span>
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
               className="hidden md:inline-flex"
+              disabled={isDeviceLocked}
               onClick={() => setInstructionsOpen(true)}
               data-testid="instructions-btn"
             >
@@ -1358,6 +1430,7 @@ export function AttemptPage() {
               variant="secondary"
               size="sm"
               className="hidden sm:inline-flex"
+              disabled={isDeviceLocked}
               onClick={enterReviewMode}
             >
               Review & submit
@@ -1366,6 +1439,7 @@ export function AttemptPage() {
               variant="secondary"
               size="sm"
               className="sm:hidden h-8 w-8 px-0"
+              disabled={isDeviceLocked}
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open question navigator"
             >
@@ -1373,6 +1447,36 @@ export function AttemptPage() {
             </Button>
           </div>
         </div>
+
+        {reconcileBanner && (
+          <div
+            role="status"
+            data-testid="reconcile-summary-banner"
+            className={cn(
+              'border-t px-3 sm:px-4 py-2 text-[12px] sm:text-[13px] font-medium flex flex-wrap items-center justify-center gap-2 sm:gap-3',
+              reconcileBanner.hasConflicts
+                ? 'border-state-attention-fg/20 bg-state-attention-bg text-state-attention-fg'
+                : 'border-state-saved-fg/20 bg-state-saved-bg text-state-saved-fg'
+            )}
+          >
+            <span>{reconcileBanner.summary}</span>
+            <button
+              type="button"
+              onClick={() => navigate('/conflicts')}
+              className="underline font-semibold cursor-pointer"
+            >
+              View
+            </button>
+            <button
+              type="button"
+              onClick={() => setReconcileBanner(null)}
+              aria-label="Dismiss reconciliation notice"
+              className="p-0.5 rounded hover:opacity-80 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {queuedOfflineSubmit && (
           <div
@@ -1648,16 +1752,23 @@ export function AttemptPage() {
               ? `Your attempt was resumed on ${supersededByDeviceLabel}. This device is now locked so answers do not collide. All edits saved before takeover are safe.`
               : takeoverPrompt?.message}
           </DialogDescription>
+          <p className="mt-2 text-[12px] text-text-3">
+            Taking over here will lock the other active device.
+          </p>
           <div className="mt-6 flex flex-wrap justify-end gap-3">
             <Button variant="secondary" onClick={() => navigate('/home')}>
               Return home
             </Button>
             <Button
-              disabled={takingOver}
+              disabled={takingOver || (Boolean(supersededByDeviceLabel) && supersededCooldownSec > 0)}
               onClick={() => void handleConfirmTakeover()}
               data-testid="confirm-takeover-btn"
             >
-              {takingOver ? 'Switching…' : 'Take over on this device'}
+              {takingOver
+                ? 'Switching…'
+                : supersededByDeviceLabel && supersededCooldownSec > 0
+                  ? `Take over on this device (${supersededCooldownSec}s)`
+                  : 'Take over on this device'}
             </Button>
           </div>
         </DialogContent>

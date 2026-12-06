@@ -73,8 +73,21 @@ export function AppHeader() {
           </span>
         </button>
 
-        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
           <StatePill />
+
+          {inspectorEnabled && (
+            <button
+              type="button"
+              onClick={() => setInspectorOpen(!inspectorOpen)}
+              aria-label="Toggle State Inspector"
+              data-testid="header-inspector-btn"
+              className="flex h-8 sm:h-9 items-center gap-1.5 rounded-control border border-border bg-surface px-2 sm:px-2.5 text-[12px] sm:text-[13px] font-medium text-text-2 hover:text-text hover:border-border-strong cursor-pointer"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span className="hidden md:inline">Inspector</span>
+            </button>
+          )}
 
           <button
             type="button"

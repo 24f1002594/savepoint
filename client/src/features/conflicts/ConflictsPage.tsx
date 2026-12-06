@@ -559,7 +559,7 @@ function QuestionSubMergeEditor({
               <span className="md:col-span-2 font-medium text-text-2">
                 {r.label}
                 {differs && (
-                  <span className="ml-1 text-[10px] text-state-attention-fg">•</span>
+                  <span className="ml-1 text-[12px] text-state-attention-fg">•</span>
                 )}
               </span>
               <button
@@ -572,7 +572,7 @@ function QuestionSubMergeEditor({
                     : 'border-border bg-surface text-text-2 hover:border-border-strong'
                 }`}
               >
-                <span className="block text-[10px] text-text-3">This device</span>
+                <span className="block text-[12px] text-text-3">This device</span>
                 <span className="line-clamp-2 break-words">{r.clientText}</span>
               </button>
               <button
@@ -585,7 +585,7 @@ function QuestionSubMergeEditor({
                     : 'border-border bg-surface text-text-2 hover:border-border-strong'
                 }`}
               >
-                <span className="block text-[10px] text-text-3">Other device</span>
+                <span className="block text-[12px] text-text-3">Other device</span>
                 <span className="line-clamp-2 break-words">{r.serverText}</span>
               </button>
             </div>
@@ -594,7 +594,7 @@ function QuestionSubMergeEditor({
       </div>
 
       <div className="rounded border border-border bg-surface p-2.5 text-[12px] text-text-2 whitespace-pre-line">
-        <span className="block text-[11px] font-medium text-text-3 mb-1">
+        <span className="block text-[12px] font-medium text-text-3 mb-1">
           Combined question preview
         </span>
         {formatQuestionSummary(preview)}

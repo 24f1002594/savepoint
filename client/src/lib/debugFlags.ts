@@ -13,12 +13,20 @@ function readDebugFlag(envValue: unknown, storageKey: string): boolean {
 }
 
 /**
- * State Inspector is hidden in normal product usage (especially for candidates).
- * Enable for demos/tests via `VITE_ENABLE_INSPECTOR=true` or
- * `localStorage.setItem('savepoint-inspector', '1')`.
+ * State Inspector is enabled by default for judges & demo walkthroughs (`Ctrl + .` or header button).
+ * Can be explicitly turned off via `VITE_ENABLE_INSPECTOR=false` or `localStorage.setItem('savepoint-inspector', '0')`.
  */
 export function isInspectorEnabled(): boolean {
-  return readDebugFlag(import.meta.env.VITE_ENABLE_INSPECTOR, INSPECTOR_STORAGE_KEY);
+  if (import.meta.env.VITE_ENABLE_INSPECTOR === 'false') return false;
+  if (typeof window !== 'undefined') {
+    try {
+      const val = window.localStorage.getItem(INSPECTOR_STORAGE_KEY);
+      if (val === '0' || val === 'false') return false;
+    } catch {
+      // Ignore storage read errors
+    }
+  }
+  return true;
 }
 
 /**

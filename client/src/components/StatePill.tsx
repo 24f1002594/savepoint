@@ -113,7 +113,7 @@ export function StatePill({ demoState }: { demoState?: PillSyncState }) {
         setAnnouncedText('Sync conflict needs your review.');
       } else if (effectiveState === 'error') {
         setAnnouncedText('Unable to save changes. Retry available.');
-      } else if (effectiveState === 'saved' && tick >= 0) {
+      } else if (effectiveState === 'saved') {
         setAnnouncedText('All changes saved and synchronized.');
       }
     }, 600);
@@ -146,7 +146,7 @@ export function StatePill({ demoState }: { demoState?: PillSyncState }) {
             data-testid="state-pill"
             data-state={effectiveState}
             className={cn(
-              'inline-flex items-center gap-1 sm:gap-1.5 rounded-pill border px-2 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-[13px] leading-4 font-medium transition-colors duration-200 cursor-pointer',
+              'inline-flex items-center gap-1 sm:gap-1.5 rounded-pill border px-2 sm:px-3 py-1 sm:py-1.5 text-[12px] sm:text-[13px] leading-4 font-medium transition-colors duration-200 cursor-pointer',
               active.toneClass
             )}
           >

@@ -99,12 +99,12 @@ npm run test:e2e   # Playwright two-device E2E + 3-way merge + 5x crash benchmar
 | Metric | Measured Result |
 |---|---|
 | Repeated offline crash recovery rate (5 forced tab-close runs) | `5 / 5 (100%)` |
-| In-app snapshot restore (`lastRestoreMs`, Inspector) | `4 ms – 8 ms` |
-| Cold offline reload restore (5 runs: `93, 84, 87, 92, 114 ms`; live tunnel: `106 ms`) | `92 ms` median local / `106 ms` live tunnel |
-| Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `9 ms` (Device B) / `16 ms` (Device A reconcile) |
-| Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `16 ms` flush / `41 ms` full reconnect revalidate |
+| In-app snapshot restore (`lastRestoreMs`, Inspector) | `3 ms – 8 ms` |
+| Cold offline reload restore (5 runs: `87, 100, 107, 95, 117 ms`; live tunnel: `103 ms`) | `100 ms` median local / `103 ms` live tunnel |
+| Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `7 ms` (Device B) / `16 ms` (Device A reconcile) |
+| Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `16 ms` flush / `49 ms` full reconnect revalidate |
 | Session snapshot payload size | `0.63 KB` |
-| Automated unit & E2E verification (`vitest` + `playwright`) | `9/9` shared + `7/7` server + `2/2` client (`18/18`); `9/9` E2E tests across `7` specs (`32.4s`, `0` console errors) |
+| Automated unit & E2E verification (`vitest` + `playwright`) | `9/9` shared + `7/7` server + `2/2` client (`18/18`); `9/9` E2E tests across `7` specs (`33.2s`, `0` console errors) |
 | Design QA (Light/Dark WCAG AA, 360/768/1280/200% zoom, console errors) | `0` overflow, `0` console errors |
 
 ### UI & Design System Showcase

@@ -330,7 +330,7 @@ export function PreTestPage() {
                 <h2 className="text-[15px] sm:text-[16px] font-semibold text-text">
                   Confirm your details
                 </h2>
-                <span className="text-[11px] sm:text-[12px] text-text-3">
+                <span className="text-[12px] text-text-3">
                   Synced across devices (3-way merge protected)
                 </span>
               </div>

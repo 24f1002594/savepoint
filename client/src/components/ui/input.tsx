@@ -8,7 +8,7 @@ export const Input = React.forwardRef<
   <input
     ref={ref}
     className={cn(
-      'flex h-9 sm:h-10 w-full rounded-control border border-border bg-surface px-3 py-1.5 sm:py-2 text-[14px] sm:text-[15px] text-text placeholder:text-text-3 transition-colors duration-150 hover:border-border-strong focus:border-accent disabled:cursor-not-allowed disabled:opacity-50',
+      'flex h-9 sm:h-10 w-full rounded-control border border-border bg-surface px-3 py-1.5 sm:py-2 text-[16px] sm:text-[15px] text-text placeholder:text-text-3 transition-colors duration-150 hover:border-border-strong focus:border-accent disabled:cursor-not-allowed disabled:opacity-50',
       className
     )}
     {...props}
@@ -23,7 +23,7 @@ export const Textarea = React.forwardRef<
   <textarea
     ref={ref}
     className={cn(
-      'flex min-h-[96px] sm:min-h-[120px] w-full rounded-control border border-border bg-surface px-3 sm:px-3.5 py-2.5 sm:py-3 text-[14px] sm:text-[15px] leading-5 sm:leading-6 text-text placeholder:text-text-3 transition-colors duration-150 hover:border-border-strong focus:border-accent disabled:cursor-not-allowed disabled:opacity-50 resize-y',
+      'flex min-h-[96px] sm:min-h-[120px] w-full rounded-control border border-border bg-surface px-3 sm:px-3.5 py-2.5 sm:py-3 text-[16px] sm:text-[15px] leading-5 sm:leading-6 text-text placeholder:text-text-3 transition-colors duration-150 hover:border-border-strong focus:border-accent disabled:cursor-not-allowed disabled:opacity-50 resize-y',
       className
     )}
     {...props}

@@ -112,7 +112,7 @@ export function DesignSystemPage() {
                   style={{ backgroundColor: `var(${varName})` }}
                 />
                 <div className="text-[13px] font-medium text-text">{label}</div>
-                <div className="font-mono text-[11px] text-text-3">{varName}</div>
+                <div className="font-mono text-[12px] text-text-3">{varName}</div>
               </Card>
             ))}
           </div>

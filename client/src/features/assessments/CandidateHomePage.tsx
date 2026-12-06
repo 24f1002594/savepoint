@@ -420,7 +420,7 @@ export function CandidateHomePage() {
 
                     <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3.5 sm:gap-5">
                       <div className="space-y-1.5 sm:space-y-2">
-                        <p className="text-[11px] sm:text-[12px] font-medium text-text-3">
+                        <p className="text-[12px] font-medium text-text-3">
                           {test.roleTag}
                         </p>
                         <h3 className="text-[16px] sm:text-[17px] leading-[22px] sm:leading-[24px] font-semibold text-text">

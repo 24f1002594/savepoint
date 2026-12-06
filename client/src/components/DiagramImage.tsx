@@ -53,7 +53,7 @@ export function DiagramImage({
           type="button"
           onClick={() => setZoomOpen(true)}
           aria-label="Enlarge technical diagram"
-          className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-pill border border-border bg-surface/90 px-2 sm:px-2.5 py-0.5 sm:py-1 text-[11px] sm:text-[12px] font-medium text-text shadow-sm hover:bg-surface cursor-pointer"
+          className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-pill border border-border bg-surface/90 px-2 sm:px-2.5 py-0.5 sm:py-1 text-[12px] font-medium text-text shadow-sm hover:bg-surface cursor-pointer"
         >
           <ZoomIn className="h-3.5 w-3.5" strokeWidth={1.75} />
           <span>Zoom</span>

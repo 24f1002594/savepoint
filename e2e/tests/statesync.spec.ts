@@ -98,8 +98,10 @@ test.describe('SavePoint Two-Device & Offline StateSync E2E', () => {
     await pageB.getByTestId('demo-candidate-btn').click();
     await expect(pageB).toHaveURL(/\/home/);
 
-    // Resume card should appear on Device B
+    // Resume card should appear on Device B with named restored state types
     await expect(pageB.getByTestId('resume-card')).toBeVisible();
+    await expect(pageB.getByTestId('resume-restored-types')).toContainText(/Restored:/i);
+    await expect(pageB.getByTestId('resume-restored-types')).toContainText(/offline used/i);
     await pageB.getByTestId('resume-here-btn').click();
     await expect(pageB).toHaveURL(/\/attempt\//);
 
@@ -114,10 +116,13 @@ test.describe('SavePoint Two-Device & Offline StateSync E2E', () => {
     await pageB.locator('textarea').first().fill(activeEpochAnswer);
     await pageB.waitForTimeout(500);
 
-    // 5. Device A comes back online -> receives superseded notice & flushes stale offline op
+    // 5. Device A comes back online -> receives superseded notice & flushes stale offline op + shows reconciliation summary
     const reconcileStart = Date.now();
     await contextA.setOffline(false);
     await expect(pageARecovered.getByTestId('takeover-dialog')).toBeVisible();
+    await expect(pageARecovered.getByTestId('reconcile-summary-banner')).toBeVisible({
+      timeout: 8000,
+    });
     const reconcileElapsedMs = Date.now() - reconcileStart;
 
     // Device B submits the attempt

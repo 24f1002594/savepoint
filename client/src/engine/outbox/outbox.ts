@@ -406,6 +406,12 @@ export async function flushOutbox(): Promise<void> {
 
         const db = await getDB();
         let sawConflict = false;
+        let mergedCount = 0;
+        let autoMergedStaleCount = 0;
+        let supersededCount = 0;
+        let userConflictsCount = 0;
+        const reconciledEntityIds = new Set<string>();
+        const wasOfflineBatch = queue.some((q) => q.offlineMs > 0);
 
         for (const res of response.results) {
           const queuedOp = queue.find((q) => q.opId === res.opId);
@@ -418,6 +424,13 @@ export async function flushOutbox(): Promise<void> {
           );
 
           if (res.status === 'APPLIED' || res.status === 'DUPLICATE') {
+            if (res.status === 'APPLIED' && res.entityType === 'attempt') {
+              mergedCount += 1;
+              reconciledEntityIds.add(res.entityId);
+              if (res.reason?.toLowerCase().includes('earlier session')) {
+                autoMergedStaleCount += 1;
+              }
+            }
             const existing = await db.get('entities', key);
             await db.put('entities', {
               key,
@@ -433,7 +446,9 @@ export async function flushOutbox(): Promise<void> {
             await idbDeleteOutbox(res.opId);
           } else if (res.status === 'CONFLICT') {
             sawConflict = true;
+            reconciledEntityIds.add(res.entityId);
             if (res.policy === 'active-device-wins') {
+              supersededCount += 1;
               await db.put('entities', {
                 key,
                 entityType: res.entityType,
@@ -443,11 +458,49 @@ export async function flushOutbox(): Promise<void> {
                 version: res.appliedVersion,
                 updatedAt: Date.now(),
               });
+            } else if (res.policy === 'user-resolves') {
+              userConflictsCount += 1;
             }
             await idbDeleteOutbox(res.opId);
           } else if (res.status === 'REJECTED') {
             await idbDeleteOutbox(res.opId);
           }
+        }
+
+        const shouldShowReconcileSummary =
+          supersededCount > 0 ||
+          autoMergedStaleCount > 0 ||
+          userConflictsCount > 0 ||
+          (wasOfflineBatch && mergedCount > 0);
+
+        if (shouldShowReconcileSummary && typeof window !== 'undefined') {
+          const parts: string[] = [];
+          if (mergedCount > 0 && (wasOfflineBatch || autoMergedStaleCount > 0 || supersededCount > 0)) {
+            parts.push(
+              `${mergedCount} offline ${mergedCount === 1 ? 'answer' : 'answers'} ${autoMergedStaleCount > 0 ? 'merged' : 'synced'}`
+            );
+          }
+          if (supersededCount > 0) {
+            parts.push(
+              `${supersededCount} replaced by a newer answer from the active session`
+            );
+          }
+          if (userConflictsCount > 0) {
+            parts.push(
+              `${userConflictsCount} ${userConflictsCount === 1 ? 'conflict needs' : 'conflicts need'} review`
+            );
+          }
+          const summary = parts.join(' · ') || 'Offline edits reconciled cleanly';
+          toast.info(summary);
+          window.dispatchEvent(
+            new CustomEvent('savepoint:reconcile-summary', {
+              detail: {
+                summary,
+                entityIds: Array.from(reconciledEntityIds),
+                hasConflicts: supersededCount > 0 || userConflictsCount > 0,
+              },
+            })
+          );
         }
 
         await refreshOutboxState();

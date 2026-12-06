@@ -189,24 +189,35 @@ export function SignInPage() {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                <Button
+                  variant="secondary"
+                  disabled={submitting}
+                  onClick={() => void handleDemoLogin('CANDIDATE')}
+                  data-testid="demo-candidate-btn"
+                  className="px-2.5 sm:px-4 text-[12px] sm:text-[14px]"
+                >
+                  Try as candidate
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={submitting}
+                  onClick={() => void handleDemoLogin('RECRUITER')}
+                  data-testid="demo-recruiter-btn"
+                  className="px-2.5 sm:px-4 text-[12px] sm:text-[14px]"
+                >
+                  Try as recruiter
+                </Button>
+              </div>
               <Button
                 variant="secondary"
                 disabled={submitting}
-                onClick={() => void handleDemoLogin('CANDIDATE')}
-                data-testid="demo-candidate-btn"
-                className="px-2.5 sm:px-4 text-[12px] sm:text-[14px]"
+                onClick={() => navigate('/demo')}
+                data-testid="open-two-device-demo-btn"
+                className="w-full text-[13px] sm:text-[14px] border-accent/40 text-accent hover:bg-accent-soft"
               >
-                Try as candidate
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={submitting}
-                onClick={() => void handleDemoLogin('RECRUITER')}
-                data-testid="demo-recruiter-btn"
-                className="px-2.5 sm:px-4 text-[12px] sm:text-[14px]"
-              >
-                Try as recruiter
+                Open two-device demo
               </Button>
             </div>
 

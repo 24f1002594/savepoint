@@ -51,10 +51,13 @@ export function ResumeCard({
     snapshot.transient.testTitle ||
     (isBuilder ? 'Untitled assessment draft' : 'Assessment in progress');
   const totalQ =
-    attemptMeta?.totalQuestions || snapshot.transient.totalQuestions || 10;
+    attemptMeta?.totalQuestions ?? snapshot.transient.totalQuestions ?? '—';
   const currentQ = (snapshot.step ?? 0) + 1;
   const flaggedCount = snapshot.transient.flaggedCount ?? 0;
   const unsavedCount = snapshot.transient.unsavedCount ?? 0;
+  const offlineUsedSec = Math.floor((snapshot.transient.offlineUsedMs ?? 0) / 1000);
+  const scrollPx = Math.round(snapshot.uiState.scrollY ?? 0);
+  const hasCursor = Boolean(snapshot.uiState.focusedField);
   const isMobile = /Mobile|iPhone|Android/i.test(snapshot.deviceLabel || '');
 
   const progressSummary = isBuilder
@@ -64,6 +67,10 @@ export function ResumeCard({
     : `Question ${currentQ} of ${totalQ}${
         flaggedCount > 0 ? ` · ${flaggedCount} flagged` : ''
       }${unsavedCount > 0 ? ` · ${unsavedCount} unsaved changes` : ''}`;
+
+  const restoredTypesLine = isBuilder
+    ? `Restored: step, scroll (${scrollPx}px), ${hasCursor ? 'focus & cursor' : 'field focus'}, ${unsavedCount} ${unsavedCount === 1 ? 'draft' : 'drafts'}`
+    : `Restored: question, scroll (${scrollPx}px), ${hasCursor ? 'focus & cursor' : 'selection'}, ${unsavedCount} ${unsavedCount === 1 ? 'draft' : 'drafts'}, ${flaggedCount} ${flaggedCount === 1 ? 'flag' : 'flags'}, ${formatDuration(offlineUsedSec)} offline used`;
 
   return (
     <Card
@@ -90,6 +97,12 @@ export function ResumeCard({
 
           <p className="text-[13px] sm:text-[15px] text-text-2 tabular-nums">
             {progressSummary}
+          </p>
+          <p
+            data-testid="resume-restored-types"
+            className="text-[12px] text-text-3 font-mono tabular-nums"
+          >
+            {restoredTypesLine}
           </p>
         </div>
 

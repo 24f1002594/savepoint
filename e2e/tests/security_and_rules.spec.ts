@@ -515,11 +515,24 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
 
     await simCtx.close();
 
-    // Check Two-Device Judge Simulator (/demo) in a fresh unauthenticated browser context
+    // Check PWA manifest installability metadata (192, 512, maskable PNG icons)
+    const manifestRes = await request.get('/manifest.webmanifest');
+    expect(manifestRes.status()).toBe(200);
+    const manifestJson = (await manifestRes.json()) as {
+      icons?: Array<{ src: string; sizes: string; type: string; purpose?: string }>;
+    };
+    expect(manifestJson.icons?.some((i) => i.sizes === '192x192' && i.type === 'image/png')).toBe(true);
+    expect(manifestJson.icons?.some((i) => i.sizes === '512x512' && i.purpose === 'maskable')).toBe(true);
+
+    // Check Two-Device Judge Simulator (/demo) navigation from /signin and guided checklist
     const demoCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const demoPage = await demoCtx.newPage();
-    await demoPage.goto('/demo');
+    await demoPage.goto('/signin');
+    await expect(demoPage.getByTestId('open-two-device-demo-btn')).toBeVisible();
+    await demoPage.getByTestId('open-two-device-demo-btn').click();
+    await expect(demoPage).toHaveURL(/\/demo/);
     await expect(demoPage.getByText('Two-Device Live StateSync Simulator')).toBeVisible();
+    await expect(demoPage.getByTestId('demo-guided-checklist')).toBeVisible();
     await expect(demoPage.getByTestId('sim-reset-both-btn')).toBeVisible();
     await expect(demoPage.getByTestId('sim-laptop-offline-btn')).toBeVisible();
     await expect(demoPage.getByTestId('sim-tablet-offline-btn')).toBeVisible();
@@ -531,6 +544,14 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     ).toBeVisible();
     await demoPage.getByTestId('sim-laptop-offline-btn').click();
     await expect(demoPage.getByText('Simulated Offline')).toBeVisible();
+
+    // Verify State Inspector is enabled by default & tappable from header without localStorage overrides
+    await demoPage.goto('/signin');
+    await demoPage.getByTestId('demo-candidate-btn').click();
+    await expect(demoPage).toHaveURL(/\/home/);
+    await expect(demoPage.getByTestId('header-inspector-btn')).toBeVisible();
+    await demoPage.getByTestId('header-inspector-btn').click();
+    await expect(demoPage.getByRole('dialog', { name: 'State Inspector' })).toBeVisible();
     await demoCtx.close();
 
     // 5. Server op payload validation, single-charge offline budget batching, maxAttempts=1 cap, and post-ENDED answer-key unlock

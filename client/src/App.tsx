@@ -4,9 +4,10 @@ import {
   Navigate,
   Route,
   Routes,
+  useLocation,
 } from 'react-router-dom';
 import { Toaster } from 'sonner';
-import { measureClockOffset } from '@/engine/clock/clock';
+import { getSimSlot, measureClockOffset } from '@/engine/clock/clock';
 import { flushOutbox, refreshConflicts, refreshOutboxState } from '@/engine/outbox/outbox';
 import { idbGetMeta, idbSetMeta } from '@/engine/store/idb';
 import { useEngineStore, type AuthUser } from '@/engine/store/useEngineStore';
@@ -117,6 +118,29 @@ function RequireAuth({
 
 function AppBootstrap({ children }: { children: ReactNode }) {
   useOnlineLifecycle();
+  const location = useLocation();
+  const simOnline = useEngineStore((s) => s.online);
+  const simEpoch = useEngineStore((s) => s.activeEpoch);
+  const simOutboxCount = useEngineStore((s) => s.outboxItems.length);
+  const simLastSyncAt = useEngineStore((s) => s.lastSyncAt);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.parent === window) return;
+    const slot = getSimSlot();
+    if (!slot) return;
+    window.parent.postMessage(
+      {
+        type: 'savepoint:demo-telemetry',
+        slot,
+        path: location.pathname,
+        online: simOnline,
+        epoch: simEpoch,
+        outboxCount: simOutboxCount,
+        lastSyncAt: simLastSyncAt,
+      },
+      window.location.origin
+    );
+  }, [location.pathname, simOnline, simEpoch, simOutboxCount, simLastSyncAt]);
 
   useEffect(() => {
     let active = true;

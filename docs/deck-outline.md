@@ -42,10 +42,10 @@ Use these 5 structured sections directly when building your Google Slides / Powe
 - **Auth & Authorization:** JWT in memory + rotating `HttpOnly` refresh cookie (`RefreshSession`), signed `savepoint_media` cookies, `bcrypt` password hashing, `CANDIDATE` / `RECRUITER` role middleware, `express-rate-limit` on auth/writes.
 - **Hosting & Scalability:** Single-process Node + Socket.IO (`0.63 KB` snapshots) with single-transaction deadlock-ordered PostgreSQL advisory locks (`render.yaml` Blueprint ready for Render + PostgreSQL); horizontal multi-node Socket.IO (`@socket.io/redis-adapter`) documented as post-hackathon scale-out path.
 - **Performance & Testing:**
-  - `4 ms – 8 ms` in-app snapshot restore; `84 – 114 ms` (median `92 ms`) local / `106 ms` live tunnel cold offline reload restore.
+  - `3 ms – 8 ms` in-app snapshot restore; `87 – 117 ms` (median `100 ms`) local / `103 ms` live tunnel cold offline reload restore.
   - `100% (5/5)` repeated offline crash recovery rate.
-  - `9 ms – 16 ms` delta operation sync & offline reconciliation; `41 ms` live-tunnel reconnect + revalidation.
-  - `9/9` shared unit tests, `7/7` server invariant tests, `2/2` client outbox concurrency tests (`18/18`), plus `9/9` Playwright E2E/QA tests across `7` specs passing (`32.4s`, `0` console errors).
+  - `7 ms – 16 ms` delta operation sync & offline reconciliation; `49 ms` live-tunnel reconnect + revalidation.
+  - `9/9` shared unit tests, `7/7` server invariant tests, `2/2` client outbox concurrency tests (`18/18`), plus `9/9` Playwright E2E/QA tests across `7` specs passing (`33.2s`, `0` console errors).
 
 ---
 

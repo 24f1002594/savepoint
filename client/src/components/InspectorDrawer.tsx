@@ -87,7 +87,7 @@ export function InspectorDrawer() {
 
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
           <section className="space-y-2">
-            <h4 className="text-[11px] uppercase tracking-wider text-text-3">
+            <h4 className="text-[12px] uppercase tracking-wider text-text-3">
               Session & Identity
             </h4>
             <div className="rounded-control border border-border bg-surface-2 p-3 space-y-1.5">
@@ -101,7 +101,7 @@ export function InspectorDrawer() {
           </section>
 
           <section className="space-y-2">
-            <h4 className="text-[11px] uppercase tracking-wider text-text-3">
+            <h4 className="text-[12px] uppercase tracking-wider text-text-3">
               Sync & Clock
             </h4>
             <div className="rounded-control border border-border bg-surface-2 p-3 space-y-1.5">
@@ -121,7 +121,7 @@ export function InspectorDrawer() {
 
           <section className="space-y-2">
             <div className="flex items-center justify-between">
-              <h4 className="text-[11px] uppercase tracking-wider text-text-3">
+              <h4 className="text-[12px] uppercase tracking-wider text-text-3">
                 Outbox Queue ({outboxItems.length})
               </h4>
               <Button
@@ -141,7 +141,7 @@ export function InspectorDrawer() {
                 {outboxItems.map((op) => (
                   <div
                     key={op.opId}
-                    className="rounded border border-border bg-surface p-2 text-[11px]"
+                    className="rounded border border-border bg-surface p-2 text-[12px]"
                   >
                     <div className="flex justify-between text-text">
                       <span>{op.fieldKey}</span>
@@ -157,7 +157,7 @@ export function InspectorDrawer() {
           </section>
 
           <section className="space-y-2">
-            <h4 className="text-[11px] uppercase tracking-wider text-text-3">
+            <h4 className="text-[12px] uppercase tracking-wider text-text-3">
               Measured Metrics
             </h4>
             <div className="rounded-control border border-border bg-surface-2 p-3 space-y-1.5">
@@ -191,14 +191,14 @@ export function InspectorDrawer() {
           {qaToolsEnabled && (
             <section className="space-y-2">
               <div className="flex items-center justify-between">
-                <h4 className="text-[11px] uppercase tracking-wider text-text-3">
+                <h4 className="text-[12px] uppercase tracking-wider text-text-3">
                   Force State Pill (QA)
                 </h4>
                 {forcedPillState && (
                   <button
                     type="button"
                     onClick={() => setForcedPillState(null)}
-                    className="text-[11px] text-accent underline cursor-pointer"
+                    className="text-[12px] text-accent underline cursor-pointer"
                   >
                     Reset
                   </button>
@@ -212,7 +212,7 @@ export function InspectorDrawer() {
                     onClick={() =>
                       setForcedPillState(forcedPillState === st ? null : st)
                     }
-                    className={`px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                    className={`px-2 py-1 rounded border text-[12px] cursor-pointer ${
                       forcedPillState === st
                         ? 'border-accent bg-accent-soft text-accent'
                         : 'border-border bg-surface text-text-2 hover:border-border-strong'
