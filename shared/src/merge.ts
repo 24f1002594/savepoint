@@ -106,10 +106,7 @@ export function isOpOverOfflineBudget(params: {
     return params.batchAfterChargeMs > budgetMs;
   }
   const effectiveAtOp = params.preBatchOfflineUsedMs + params.opCumulativeOfflineMs;
-  const hasOfflineActivity =
-    params.opOfflineMs > 0 ||
-    params.serverMeasuredOfflineMs > 0 ||
-    params.preBatchOfflineUsedMs > budgetMs;
+  const hasOfflineActivity = params.opOfflineMs > 0;
   return hasOfflineActivity && effectiveAtOp > budgetMs;
 }
 

@@ -48,10 +48,11 @@ Use these 5 structured sections directly when building your Google Slides / Powe
 - **Auth & Authorization:** JWT in memory + rotating `HttpOnly` refresh cookie (`RefreshSession`), signed `savepoint_media` cookies, `bcrypt` password hashing, `CANDIDATE` / `RECRUITER` role middleware, `express-rate-limit` on auth/writes.
 - **Hosting & Scalability:** Single-process Node + Socket.IO (`0.64 KB` snapshots) with single-transaction deadlock-ordered PostgreSQL advisory locks (`SAVEPOINT`-isolated ops, `render.yaml` Blueprint ready for Render + PostgreSQL); horizontal multi-node Socket.IO (`@socket.io/redis-adapter`) documented as post-hackathon scale-out path.
 - **Performance & Testing:**
-  - `2 ms – 8 ms` in-app snapshot restore; `81 – 90 ms` (median `85 ms`) local / `114 ms` live tunnel cold offline reload restore.
+  - `3 ms – 11 ms` in-app snapshot restore; `83 – 91 ms` (median `85 ms`) local / `107 ms` live tunnel cold offline reload restore.
   - `100% (5/5)` repeated offline crash recovery rate.
-  - `10 ms – 16 ms` delta operation sync & offline reconciliation; `47 ms` live-tunnel reconnect + revalidation.
-  - `10/10` shared unit tests, `7/7` server invariant tests, `5/5` client outbox concurrency tests (`22/22`, clean-clone `npm ci` verified), `9/9` Playwright E2E specs (`35.9s`, `0` console errors, `0` overflow at `360px`/`768px`/`1280px`), and Lighthouse `100/100/100/100` (Perf/A11y/Best Practices/SEO).
+  - `8 ms – 17 ms` delta operation sync & offline reconciliation; `51 ms` live-tunnel reconnect + revalidation.
+  - `10/10` shared unit tests, `7/7` server invariant tests, `5/5` client outbox concurrency tests (`22/22`), `9/9` Playwright E2E specs (`36.5s`, `0` console errors, `0` overflow at `360px`/`768px`/`1280px`), and Lighthouse `100/100/100/100` (Perf/A11y/Best Practices/SEO).
+- **Links:** GitHub Repo (`https://github.com/24f1002594/savepoint`), Playwright screenshots (`docs/screenshots/*.png`), Render Blueprint (`render.yaml`).
 
 ---
 

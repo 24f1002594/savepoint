@@ -5,6 +5,7 @@ SNH'26 · SpectoV National Hackathon · Web Development Track · Challenge `SNH-
 
 SavePoint solves dropped connections, device switches, and browser crashes across stateful web workflows by pairing per-field versioned PostgreSQL/IndexedDB sync with per-device session snapshots. It powers **one StateSync engine across three host workflows**: **(1)** timed candidate assessments (`/attempt/:id`), **(2)** candidate intake/pre-test forms (`/pretest/:testId`), and **(3)** the 4-step recruiter test builder (`/recruiter/builder`).
 
+- **Source Repository:** `https://github.com/24f1002594/savepoint`
 - **Live Demo URL (session tunnel):** `https://already-perception-parish-mineral.trycloudflare.com` (Render blueprint in [render.yaml](render.yaml) · local `http://localhost:4000`)
 - **Built-In Two-Device Judge Simulator:** `/demo` (or tap **"Open two-device demo"** on `/signin`)
 
@@ -22,8 +23,8 @@ SavePoint solves dropped connections, device switches, and browser crashes acros
 - **Whole-State Reconstruction:** Separates per-field versioned entity state (`entity_fields`) from per-(device, workflow, entity) UI context (`session_snapshots`: route, question index, paged/list view style, throttled scroll position, focus/cursor, navigator state, drafts) with `keepalive` capture on tab switch/close.
 - **Offline-First Outbox, Crash Recovery & Offline Submit Queueing:** Edits persist immediately to IndexedDB (`idb`) and queue in a persistent outbox (`opId`, `baseVersion`, `deviceId`, `epoch`, `offlineMs`). A `vite-plugin-pwa` service worker precaches the app shell and caches `/api/media` WebP diagrams (`CacheFirst`), offline test submissions queue reliably for auto-finalization on reconnect, and recruiter assessments/attempts remain readable offline.
 - **Multiple Attempts & Comprehensive 4-Type Assessments:** Assessments configure per-test `maxAttempts` (`1–10`, schema default `1`, `3` on seeded demo tests) and isolate per-attempt state, attempt badges, and preserved history; expected answers & explanations remain withheld from candidates while the test is `PUBLISHED` and unlock only when `ENDED`. Supports Single Choice, Multi Choice (checkboxes), Integer, and Word-Limited Short Text questions alongside 3-tier WebP (`480w`/`960w`/`1440w`) technical diagrams.
-- **Server-Owned Time & Offline Budget:** Attempt deadlines are computed server-side (`min(started_at + duration, window_end)`). Clients measure clock offset via `/api/time` for display only. Batch reconnects charge `max(serverMeasuredOfflineMs, sumClientOfflineMs)` once per `(attemptId, deviceId)` batch and track cumulative running outage per op (`offlineTotalAtOpMs`) so within-budget answers stay clean while post-budget answers are flagged (`LATE_ANSWER_FLAGGED`, `offline_budget_exceeded`).
-- **Resilient Chunked Outbox & Savepoint Isolation:** Outbox flushes chunk at 25 ops/request until drained (falling back to single-op isolation after 3 consecutive batch errors), prevent deleting in-flight ops during coalescing, surface server `REJECTED` reasons visibly (`rejectedOps` + navigator/banner error), and isolate each op server-side via Postgres `SAVEPOINT` inside a single 30 s advisory-locked transaction.
+- **Server-Owned Time & Offline Budget:** Attempt deadlines are computed server-side (`min(started_at + duration, window_end)`). Clients measure clock offset via `/api/time` for display only. Batch reconnects charge `max(serverMeasuredOfflineMs, sumClientOfflineMs)` once per `(attemptId, deviceId)` batch and track cumulative running outage per op (`offlineTotalAtOpMs`) so within-budget answers and subsequent online edits (`offlineMs === 0`) stay unflagged while offline post-budget answers are flagged (`LATE_ANSWER_FLAGGED`, `offline_budget_exceeded`).
+- **Resilient Chunked Outbox & Savepoint Isolation:** Outbox flushes chunk at 25 ops/request until drained (isolating only permanent `4xx` poison payloads after 3 strikes while retaining ops on transient `5xx`/`408`/`429`/network errors with friendly non-technical status messages), prevent deleting in-flight ops during coalescing, surface server `REJECTED` reasons visibly (`rejectedOps` + navigator/banner error), and isolate each op server-side via Postgres `SAVEPOINT` inside a single 30 s advisory-locked transaction (rolling back only deterministic data errors and retrying transient DB errors cleanly).
 - **Cross-Device Resume & Takeover Epochs:** One active device owns an attempt at a time. Resuming elsewhere prompts takeover confirmation, increments `session_epoch`, locks the previous device via Socket.IO (`attempt:superseded`) with a takeover safety cooldown, and prevents duplicate tabs on the same device via `BroadcastChannel`. Candidate home filters and granular builder questions (`question.<uid>`) sync cleanly across devices.
 - **Hardened Security Posture:** HTTP-only revocable & rotating refresh tokens (`RefreshSession` with 4 s `ROTATED` grace), signed `savepoint_media` authorization cookies (`401`/`403`), non-wildcard dynamic CSP `connectSrc`, production CORS restriction (`NODE_ENV=production`), `/api/ready` live DB probe, and `ENABLE_DEMO_AUTH` toggle.
 - **Per-Field Conflict Policy Registry (`shared/`):**
@@ -122,12 +123,12 @@ npm run test:e2e   # Playwright two-device E2E + 3-way merge + 5x crash benchmar
 | Metric | Measured Result |
 |---|---|
 | Repeated offline crash recovery rate (5 forced tab-close runs) | `5 / 5 (100%)` |
-| In-app snapshot restore (`lastRestoreMs`, Inspector) | `2 ms – 8 ms` |
-| Cold offline reload restore (5 runs: `85, 90, 85, 81, 89 ms`; live tunnel: `114 ms`) | `85 ms` median local / `114 ms` live tunnel |
-| Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `10 ms` (Device B) / `16 ms` (Device A reconcile) |
-| Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `16 ms` flush / `47 ms` full reconnect revalidate |
+| In-app snapshot restore (`lastRestoreMs`, Inspector) | `3 ms – 11 ms` |
+| Cold offline reload restore (5 runs: `85, 83, 91, 85, 88 ms`; live tunnel: `107 ms`) | `85 ms` median local / `107 ms` live tunnel |
+| Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `8 ms` (Device B) / `17 ms` (Device A reconcile) |
+| Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `17 ms` flush / `51 ms` full reconnect revalidate |
 | Session snapshot payload size | `0.64 KB` |
-| Automated unit & E2E verification (`vitest` + `playwright`) | `10/10` shared + `7/7` server + `5/5` client (`22/22`, clean-clone `npm ci` verified); `9/9` E2E specs (`35.9s`) |
+| Automated unit & E2E verification (`vitest` + `playwright`) | `10/10` shared + `7/7` server + `5/5` client (`22/22`); `9/9` E2E specs (`36.5s`) |
 | Lighthouse & Design QA (`/signin`, `360px`/`768px`/`1280px`, Light/Dark) | Lighthouse `100` Perf / `100` A11y / `100` Best Practices / `100` SEO; `0` overflow, `0` console errors |
 
 ### UI & Design System Showcase

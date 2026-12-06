@@ -244,6 +244,48 @@ interface BatchProcessContext {
   expiredAttemptsToFinalize: Set<string>;
 }
 
+const TRANSIENT_PRISMA_CODES = new Set([
+  'P1001',
+  'P1002',
+  'P1008',
+  'P1017',
+  'P2024',
+  'P2034',
+]);
+const TRANSIENT_PG_CODES = new Set(['40001', '40P01', '53300', '55P03', '57P01']);
+const DETERMINISTIC_DATA_PG_CODES = new Set(['22P05', '22021', '22001', '22P02']);
+const DETERMINISTIC_PRISMA_CODES = new Set(['P2000']);
+
+function getErrorCode(err: unknown): string {
+  if (!err || typeof err !== 'object') return '';
+  const rec = err as { code?: unknown; meta?: { code?: unknown } };
+  if (typeof rec.code === 'string') return rec.code;
+  if (typeof rec.meta?.code === 'string') return rec.meta.code;
+  return '';
+}
+
+function isTransientDatabaseError(err: unknown): boolean {
+  const code = getErrorCode(err);
+  if (TRANSIENT_PRISMA_CODES.has(code) || TRANSIENT_PG_CODES.has(code)) return true;
+  if (code.startsWith('08')) return true;
+  const msg = err instanceof Error ? err.message : '';
+  return /(ECONNRESET|ECONNREFUSED|ETIMEDOUT|timeout|connection|deadlock|could not serialize)/i.test(
+    msg
+  );
+}
+
+function isDeterministicDataError(err: unknown): boolean {
+  if (isTransientDatabaseError(err)) return false;
+  const code = getErrorCode(err);
+  if (DETERMINISTIC_DATA_PG_CODES.has(code) || DETERMINISTIC_PRISMA_CODES.has(code)) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : '';
+  return /(invalid byte sequence|unsupported Unicode escape|22P05|22021|value too long)/i.test(
+    msg
+  );
+}
+
 async function processOpInTransaction(
   tx: Prisma.TransactionClient,
   op: SyncOp & { value: unknown },
@@ -869,68 +911,84 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
     new Set(parsed.data.ops.map((item) => `${item.entityType}:${item.entityId}:${item.fieldKey}`))
   ).sort();
 
-  const { results, broadcasts } = await prisma.$transaction(
-    async (tx) => {
-      // Acquire advisory field locks and attempt row locks in deterministic sorted order upfront
-      // so the entire multi-op batch executes atomically in a single DB transaction without deadlocks.
-      for (const lockKey of sortedLockKeys) {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
-      }
-      for (const attemptId of distinctAttemptIds) {
-        await tx.$queryRaw`SELECT id FROM "Attempt" WHERE id = ${attemptId} FOR UPDATE`;
-      }
-
-      const ctx: BatchProcessContext = {
-        userId,
-        userRole,
-        batchClientOfflineByKey,
-        chargedOfflineForBatchKey: new Set<string>(),
-        preBatchOfflineByAttempt: new Map<string, number>(),
-        runningClientOfflineByKey: new Map<string, number>(),
-        serverMeasuredByKey: new Map<string, number>(),
-        batchAfterChargeByKey: new Map<string, number>(),
-        offlineBatchLoggedForAttempt: new Set<string>(),
-        expiredAttemptsToFinalize: new Set<string>(),
-      };
-
-      const txResults: OpBatchResult[] = [];
-      const txBroadcasts: OpBroadcast[] = [];
-
-      for (const rawOp of parsed.data.ops) {
-        const op = { ...rawOp, value: rawOp.value ?? null };
-        // Isolate per-op database errors inside a Postgres SAVEPOINT so one failing op
-        // returns REJECTED without rolling back earlier or later valid operations in the batch.
-        await tx.$executeRawUnsafe('SAVEPOINT sp_op');
-        try {
-          const outcome = await processOpInTransaction(tx, op, ctx);
-          await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_op');
-          txResults.push(outcome.result);
-          if (outcome.broadcast) {
-            txBroadcasts.push(outcome.broadcast);
-          }
-        } catch (opErr) {
-          await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT sp_op');
-          await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_op');
-          txResults.push({
-            opId: op.opId,
-            entityType: op.entityType,
-            entityId: op.entityId,
-            fieldKey: op.fieldKey,
-            status: 'REJECTED',
-            appliedVersion: 0,
-            reason: opErr instanceof Error ? opErr.message : 'Operation could not be applied.',
-          });
+  let results: OpBatchResult[];
+  let broadcasts: OpBroadcast[];
+  try {
+    const txOut = await prisma.$transaction(
+      async (tx) => {
+        // Acquire advisory field locks and attempt row locks in deterministic sorted order upfront
+        // so the entire multi-op batch executes atomically in a single DB transaction without deadlocks.
+        for (const lockKey of sortedLockKeys) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
         }
-      }
+        for (const attemptId of distinctAttemptIds) {
+          await tx.$queryRaw`SELECT id FROM "Attempt" WHERE id = ${attemptId} FOR UPDATE`;
+        }
 
-      for (const expiredAttemptId of ctx.expiredAttemptsToFinalize) {
-        await finalizeAttemptScore(expiredAttemptId, 'EXPIRED', new Date(), tx);
-      }
+        const ctx: BatchProcessContext = {
+          userId,
+          userRole,
+          batchClientOfflineByKey,
+          chargedOfflineForBatchKey: new Set<string>(),
+          preBatchOfflineByAttempt: new Map<string, number>(),
+          runningClientOfflineByKey: new Map<string, number>(),
+          serverMeasuredByKey: new Map<string, number>(),
+          batchAfterChargeByKey: new Map<string, number>(),
+          offlineBatchLoggedForAttempt: new Set<string>(),
+          expiredAttemptsToFinalize: new Set<string>(),
+        };
 
-      return { results: txResults, broadcasts: txBroadcasts };
-    },
-    { timeout: 30_000 }
-  );
+        const txResults: OpBatchResult[] = [];
+        const txBroadcasts: OpBroadcast[] = [];
+
+        for (const rawOp of parsed.data.ops) {
+          const op = { ...rawOp, value: rawOp.value ?? null };
+          // Isolate deterministic per-op data errors inside a Postgres SAVEPOINT so one bad op
+          // returns REJECTED without rolling back valid ops; transient DB errors abort so client retries.
+          await tx.$executeRawUnsafe('SAVEPOINT sp_op');
+          try {
+            const outcome = await processOpInTransaction(tx, op, ctx);
+            await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_op');
+            txResults.push(outcome.result);
+            if (outcome.broadcast) {
+              txBroadcasts.push(outcome.broadcast);
+            }
+          } catch (opErr) {
+            if (!isDeterministicDataError(opErr)) {
+              throw opErr;
+            }
+            console.error('[SavePoint Op Rejected]', { opId: op.opId, fieldKey: op.fieldKey, opErr });
+            await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT sp_op');
+            await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_op');
+            txResults.push({
+              opId: op.opId,
+              entityType: op.entityType,
+              entityId: op.entityId,
+              fieldKey: op.fieldKey,
+              status: 'REJECTED',
+              appliedVersion: 0,
+              reason: 'Response contains unsupported formatting or characters. Please review and try again.',
+            });
+          }
+        }
+
+        for (const expiredAttemptId of ctx.expiredAttemptsToFinalize) {
+          await finalizeAttemptScore(expiredAttemptId, 'EXPIRED', new Date(), tx);
+        }
+
+        return { results: txResults, broadcasts: txBroadcasts };
+      },
+      { timeout: 30_000 }
+    );
+    results = txOut.results;
+    broadcasts = txOut.broadcasts;
+  } catch (err) {
+    console.error('[SavePoint Ops Batch Error]', err);
+    res
+      .status(isTransientDatabaseError(err) ? 503 : 500)
+      .json({ error: 'Something went wrong. Please try again.' });
+    return;
+  }
 
   for (const broadcast of broadcasts) {
     io?.to(`user:${userId}`).emit('op:applied', broadcast);

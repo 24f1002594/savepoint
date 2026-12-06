@@ -146,8 +146,9 @@ mediaRouter.post(
 
       res.status(201).json({ asset });
     } catch (err) {
+      console.error('[SavePoint Media Upload Error]', err);
       res.status(400).json({
-        error: err instanceof Error ? err.message : 'Failed to process image',
+        error: 'Something went wrong while processing the image. Please upload a valid PNG, JPG, or WebP file.',
       });
     }
   }

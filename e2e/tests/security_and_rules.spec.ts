@@ -825,6 +825,35 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     expect(splitJson.results[1].flagged).toBe(true);
     expect(splitJson.results[1].reason).toContain('offline_budget_exceeded');
 
+    // Batch 3: Candidate is now ONLINE (offlineMs = 0) after having already exceeded 10-min offline budget -> must NOT flag online answer!
+    const onlineAfterOverBudgetRes = await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: {
+        ops: [
+          {
+            opId: `r1-online-after-budget-${Date.now()}`,
+            entityType: 'attempt',
+            entityId: r1Attempt.id,
+            fieldKey: 'answer.test-frontend-systems-q6',
+            value:
+              'Strictly in the server database, omitted from all candidate-facing payloads until submission/expiry',
+            baseVersion: 0,
+            deviceId: 'dev-r1-check',
+            epoch: 1,
+            offlineMs: 0,
+            offlineTotalAtOpMs: 0,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+    expect(onlineAfterOverBudgetRes.status()).toBe(200);
+    const onlineAfterJson = (await onlineAfterOverBudgetRes.json()) as {
+      results: Array<{ status: string; flagged?: boolean }>;
+    };
+    expect(onlineAfterJson.results[0].status).toBe('APPLIED');
+    expect(onlineAfterJson.results[0].flagged).toBe(false);
+
     // R2 UI maxWords hard truncation + health DB verification
     const healthRes = await request.get('/api/ready');
     expect(healthRes.status()).toBe(200);
@@ -958,6 +987,7 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     };
     expect(spJson.results[0].status).toBe('APPLIED');
     expect(spJson.results[1].status).toBe('REJECTED');
+    expect(spJson.results[1].reason).not.toMatch(/22P05|invalid byte sequence|prisma/i);
     expect(spJson.results[2].status).toBe('APPLIED');
 
     const meAfterRes = await request.get('/api/auth/me', {

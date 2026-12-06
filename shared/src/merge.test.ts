@@ -123,6 +123,19 @@ describe('Server Deadline & Timing/Offline Budget', () => {
         batchAfterChargeMs: 300_000,
       })
     ).toBe(false);
+
+    // Online answers authored AFTER exceeding the offline budget must NOT be flagged
+    expect(
+      isOpOverOfflineBudget({
+        preBatchOfflineUsedMs: 720_000,
+        offlineBudgetSec: 600,
+        opOfflineMs: 0,
+        opCumulativeOfflineMs: 0,
+        serverMeasuredOfflineMs: 0,
+        totalClientOfflineMs: 0,
+        batchAfterChargeMs: 720_000,
+      })
+    ).toBe(false);
   });
 });
 

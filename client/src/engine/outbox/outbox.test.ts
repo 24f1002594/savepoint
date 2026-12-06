@@ -40,7 +40,18 @@ vi.mock('@/engine/clock/clock', () => ({
   getDeviceLabel: () => 'Unit Test Browser',
 }));
 
+class MockApiError extends Error {
+  status: number;
+  data?: unknown;
+  constructor(status: number, message: string, data?: unknown) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
+}
+
 vi.mock('@/engine/api', () => ({
+  ApiError: MockApiError,
   apiFetch: (...args: unknown[]) => apiFetchMock(...args),
   isEffectivelyOnline: () => true,
 }));
@@ -342,12 +353,61 @@ describe('Client Outbox Engine', () => {
     expect(await refreshOutboxState()).toHaveLength(0);
     expect(useEngineStore.getState().syncState).toBe('saved');
 
-    // Now test 3-failure single-op isolation fallback
+    // First test transient 503 server/DB errors across 4 consecutive retries: NEVER deletes queued ops
+    let serverDown = true;
+    apiFetchMock.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url !== '/api/ops/batch') return Promise.resolve({});
+      if (serverDown) {
+        return Promise.reject(
+          new MockApiError(503, 'Something went wrong. Please try again.')
+        );
+      }
+      const body = JSON.parse(String(opts?.body ?? '{}')) as { ops: SyncOp[] };
+      return Promise.resolve({
+        results: body.ops.map((op) => ({
+          opId: op.opId,
+          entityType: op.entityType,
+          entityId: op.entityId,
+          fieldKey: op.fieldKey,
+          status: 'APPLIED' as const,
+          appliedVersion: op.baseVersion + 1,
+        })),
+        serverTime: new Date().toISOString(),
+      });
+    });
+
+    useEngineStore.getState().setOnline(false);
+    enqueueFieldChange(
+      { entityType: 'attempt', entityId: 'att-503', fieldKey: 'answer.q1', value: 'Saved offline', epoch: 1 },
+      true
+    );
+    await new Promise((r) => setTimeout(r, 15));
+
+    useEngineStore.getState().setOnline(true);
+    await flushOutbox();
+    await flushOutbox();
+    await flushOutbox();
+    await flushOutbox();
+    await flushOutbox();
+
+    // Must still remain in outbox after 5 transient 503 errors with friendly non-technical message
+    expect(await refreshOutboxState()).toHaveLength(1);
+    expect(useEngineStore.getState().lastError).toBe(
+      'Something went wrong while syncing. Your changes stay saved locally and will retry.'
+    );
+
+    // Server recovers -> op flushes cleanly with zero data loss
+    serverDown = false;
+    await flushOutbox();
+    expect(await refreshOutboxState()).toHaveLength(0);
+    expect(entitiesStore.get('attempt:att-503:answer.q1')?.value).toBe('Saved offline');
+
+    // Now test permanent 4xx single-op isolation fallback
     apiFetchMock.mockImplementation((url: string, opts?: RequestInit) => {
       if (url !== '/api/ops/batch') return Promise.resolve({});
       const body = JSON.parse(String(opts?.body ?? '{}')) as { ops: SyncOp[] };
       if (body.ops.some((op) => op.fieldKey === 'answer.poison')) {
-        return Promise.reject(new Error('Simulated DB constraint failure'));
+        return Promise.reject(new MockApiError(400, 'Invalid question answer payload.'));
       }
       return Promise.resolve({
         results: body.ops.map((op) => ({
@@ -375,7 +435,7 @@ describe('Client Outbox Engine', () => {
     await new Promise((r) => setTimeout(r, 15));
 
     useEngineStore.getState().setOnline(true);
-    // Fail 1, 2, 3 -> switches to single-op mode, 4th call isolates poison op & flushes healthy op cleanly
+    // Fail 1, 2, 3 -> switches to single-op mode, 4th call isolates permanent 400 poison op & flushes healthy op cleanly
     await flushOutbox();
     await flushOutbox();
     await flushOutbox();

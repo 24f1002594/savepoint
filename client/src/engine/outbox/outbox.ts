@@ -4,7 +4,7 @@ import type {
   EntityType,
   OpBatchResult,
 } from '@savepoint/shared';
-import { apiFetch, isEffectivelyOnline } from '@/engine/api';
+import { ApiError, apiFetch, isEffectivelyOnline } from '@/engine/api';
 import {
   entityCompositeKey,
   getDB,
@@ -579,8 +579,6 @@ export async function flushOutbox(): Promise<void> {
         } catch (err) {
           for (const op of chunk) inFlightOpIds.delete(op.opId);
           reflushRequested = false;
-          const msg =
-            err instanceof Error ? err.message : 'Unable to sync pending changes';
 
           if (!navigator.onLine) {
             store.setOnline(false);
@@ -588,18 +586,35 @@ export async function flushOutbox(): Promise<void> {
             return;
           }
 
+          const httpStatus = err instanceof ApiError ? err.status : 0;
+          const isPermanentClientError =
+            httpStatus >= 400 &&
+            httpStatus < 500 &&
+            httpStatus !== 401 &&
+            httpStatus !== 408 &&
+            httpStatus !== 429;
+
+          const friendlyMsg = isPermanentClientError
+            ? (err instanceof ApiError ? err.message : 'Change could not be accepted by the server.')
+            : 'Something went wrong while syncing. Your changes stay saved locally and will retry.';
+
           consecutiveBatchFailures =
             failedHeadOpId === headId ? consecutiveBatchFailures + 1 : 1;
           failedHeadOpId = headId;
 
-          // If single-op isolation fails on a bad op, surface the error & isolate it so later ops keep flushing
-          if (singleOpMode && chunk.length === 1 && consecutiveBatchFailures >= 4) {
+          // Only isolate and drop an op on permanent client-side 4xx rejection; never drop ops on 5xx/DB/network faults
+          if (
+            singleOpMode &&
+            chunk.length === 1 &&
+            consecutiveBatchFailures >= 4 &&
+            isPermanentClientError
+          ) {
             const badOp = chunk[0];
             useEngineStore
               .getState()
-              .setRejectedOp(badOp.fieldKey, badOp.entityId, msg);
+              .setRejectedOp(badOp.fieldKey, badOp.entityId, friendlyMsg);
             if (typeof window !== 'undefined') {
-              toast.error(`Change could not be saved: ${msg}`);
+              toast.error(`Answer not saved: ${friendlyMsg}`);
             }
             await idbDeleteOutbox(badOp.opId);
             await refreshOutboxState();
@@ -608,10 +623,11 @@ export async function flushOutbox(): Promise<void> {
             continue;
           }
 
-          store.setSyncState('error', msg);
+          store.setSyncState('error', friendlyMsg);
+          const backoffMs = Math.min(15_000, 4000 * consecutiveBatchFailures);
           retryTimer = setTimeout(() => {
             void flushOutbox();
-          }, 4000);
+          }, backoffMs);
           return;
         } finally {
           for (const op of chunk) inFlightOpIds.delete(op.opId);
