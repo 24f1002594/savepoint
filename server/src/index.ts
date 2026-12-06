@@ -16,6 +16,7 @@ import { conflictsRouter } from './modules/conflicts/conflicts.routes.js';
 import { mediaRouter } from './modules/media/media.routes.js';
 import { expireOverdueAttempts } from './modules/attempts/attempts.routes.js';
 import { getJwtSecret } from './middleware/auth.js';
+import { prisma } from './db/prisma.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
@@ -47,7 +48,10 @@ function isAllowedOrigin(
   if (configuredOrigins.has(origin)) return true;
   try {
     const parsed = new URL(origin);
-    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
       return true;
     }
     if (requestHost && parsed.host === requestHost) {
@@ -59,7 +63,31 @@ function isAllowedOrigin(
   return false;
 }
 
-app.use(
+const staticWsOrigins = Array.from(configuredOrigins).flatMap((orig) => {
+  try {
+    const u = new URL(orig);
+    return [`${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}`];
+  } catch {
+    return [];
+  }
+});
+
+app.use((req, res, next) => {
+  const reqHost = (req.headers['x-forwarded-host'] || req.headers.host) as
+    | string
+    | undefined;
+  const proto =
+    req.headers['x-forwarded-proto'] === 'https' || req.secure ? 'wss:' : 'ws:';
+  const connectSources = Array.from(
+    new Set([
+      "'self'",
+      ...staticWsOrigins,
+      ...(reqHost ? [`${proto}//${reqHost}`, `wss://${reqHost}`] : []),
+      ...(process.env.NODE_ENV !== 'production'
+        ? ['ws://localhost:4000', 'ws://localhost:5173', 'http://localhost:4000']
+        : []),
+    ])
+  );
   helmet({
     contentSecurityPolicy: {
       directives: {
@@ -68,15 +96,15 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'blob:'],
         fontSrc: ["'self'", 'data:'],
-        connectSrc: ["'self'", 'ws:', 'wss:'],
+        connectSrc: connectSources,
         workerSrc: ["'self'", 'blob:'],
         objectSrc: ["'none'"],
         frameAncestors: ["'self'"],
         upgradeInsecureRequests: null,
       },
     },
-  })
-);
+  })(req, res, next);
+});
 app.use(
   cors((req, cb) => {
     const origin = req.headers.origin;
@@ -92,9 +120,26 @@ app.use(
 );
 app.use(express.json({ limit: '10mb' }));
 
-// Health & server-authoritative clock endpoint
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, serverTime: new Date().toISOString() });
+// Health & readiness endpoints (verifies live DB connectivity)
+async function handleHealthCheck(_req: express.Request, res: express.Response) {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ ok: true, db: 'connected', serverTime: new Date().toISOString() });
+  } catch {
+    res.status(503).json({
+      ok: false,
+      db: 'unreachable',
+      serverTime: new Date().toISOString(),
+    });
+  }
+}
+
+app.get('/api/health', (req, res) => {
+  void handleHealthCheck(req, res);
+});
+
+app.get('/api/ready', (req, res) => {
+  void handleHealthCheck(req, res);
 });
 
 app.get('/api/time', (_req, res) => {

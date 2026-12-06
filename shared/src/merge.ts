@@ -84,6 +84,35 @@ export function evaluateTimingAndBudget(
   };
 }
 
+/**
+ * Evaluates whether an individual operation in a reconnect batch should be flagged
+ * as exceeding the offline allowance, preserving early within-budget answers while
+ * flagging post-budget edits and resisting client underreporting.
+ */
+export function isOpOverOfflineBudget(params: {
+  preBatchOfflineUsedMs: number;
+  offlineBudgetSec: number;
+  opOfflineMs: number;
+  opCumulativeOfflineMs: number;
+  serverMeasuredOfflineMs: number;
+  totalClientOfflineMs: number;
+  batchAfterChargeMs: number;
+}): boolean {
+  const budgetMs = params.offlineBudgetSec * 1000;
+  const clientUnderreported =
+    params.serverMeasuredOfflineMs > 25_000 &&
+    params.totalClientOfflineMs < params.serverMeasuredOfflineMs * 0.85;
+  if (clientUnderreported) {
+    return params.batchAfterChargeMs > budgetMs;
+  }
+  const effectiveAtOp = params.preBatchOfflineUsedMs + params.opCumulativeOfflineMs;
+  const hasOfflineActivity =
+    params.opOfflineMs > 0 ||
+    params.serverMeasuredOfflineMs > 0 ||
+    params.preBatchOfflineUsedMs > budgetMs;
+  return hasOfflineActivity && effectiveAtOp > budgetMs;
+}
+
 export interface FieldEvaluationInput {
   op: SyncOp;
   currentVersion: number;

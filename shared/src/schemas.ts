@@ -43,6 +43,7 @@ export const syncOpSchema = z.object({
   deviceId: z.string().min(1),
   epoch: z.number().int().min(1),
   offlineMs: z.number().min(0),
+  offlineTotalAtOpMs: z.number().min(0).optional(),
   clientTs: z.number(),
 });
 

@@ -14,12 +14,18 @@ Use these 5 structured sections directly when building your Google Slides / Powe
 ---
 
 ## Slide 2 · Problem & Context
-- **Problem:** In timed online hiring assessments, signal drops, drained batteries, and accidental tab closes erase unsaved short answers, lose question/scroll/flag context, and force candidates to restart or guess if work saved.
+- **Problem:** Across timed workflows (assessments, multi-step builders, intake forms), signal drops, drained batteries, and accidental tab closes erase unsaved edits, lose UI position/context, and force users to restart or guess if work saved.
 - **Why Existing Autosave Fails:** Generic form autosave uses naive last-write-wins overwrites, drops offline edits silently, ignores cross-device ownership collisions, and trusts tampered or skewed client clocks.
-- **Target Users:**
-  - **Candidates** taking high-stakes timed assessments across unstable networks or multiple devices.
-  - **Recruiters** authoring assessments, managing live deadlines, and auditing irregular/offline activity.
-- **Mapped Challenge (`SNH-WD-01 StateSync Web`):** One-to-one mapping across UI position, unsaved drafts, workflow stage, selected flags, temporary remaining-time calculations, permissions/active-device ownership, unsubmitted attempts, and navigation state.
+- **One Engine, Three Host Workflows:** SavePoint applies **one StateSync engine** across **(1) Candidate Timed Assessments** (`/attempt/:id`), **(2) Candidate Pre-Test Details Form** (`/pretest/:testId`), and **(3) Recruiter 4-Step Test Builder** (`/recruiter/builder`).
+- **Mapped WD-01 Challenge (`8 State Types → SavePoint Concrete Mechanisms`):**
+  1. **UI position:** Current question index / builder step, `viewStyle` (`paged`/`list`), `scrollY`, focused input + cursor selection (`session_snapshots.uiState`).
+  2. **Unsaved work:** Offline `SHORT_TEXT`, `INTEGER`, choice, and `question.<uid>` builder drafts buffered in IndexedDB + outbox.
+  3. **Workflow stage:** `pre_test` -> `IN_PROGRESS` (question/review) -> `SUBMITTED`/`EXPIRED`, and builder steps `1–4`.
+  4. **Selected components:** Navigator drawer open state, active tab (`question`/`review`), flagged questions, home filter tab.
+  5. **Temporary calculations:** Live word count (`minWords`/`maxWords`), client clock offset (`clockOffsetMs`), running `offlineUsedMs` allowance gauge.
+  6. **Navigation state:** Active route, step index, resume card cross-device continuation CTA (`resume-card`).
+  7. **Permissions:** Role (`CANDIDATE`/`RECRUITER`) + exclusive attempt session epoch lock (`activeDeviceId`, `sessionEpoch`, `BroadcastChannel` tab guard).
+  8. **Partially completed actions:** Persistent offline outbox batches (chunked 25 ops/request), queued offline attempt submission (`pendingAttemptSubmits`), pending 3-way conflicts.
 
 ---
 
@@ -40,12 +46,12 @@ Use these 5 structured sections directly when building your Google Slides / Powe
 - **Database:** PostgreSQL (Neon-ready) with Prisma ORM; 12 models (`User`, `Device`, `Test`, `Question`, `MediaAsset`, `Attempt`, `EntityField`, `AttemptEvent`, `OpsLog`, `Conflict`, `RefreshSession`, `SessionSnapshot`) + targeted indexes.
 - **APIs & Third-Party Disclosure:** Self-contained REST + Socket.IO; zero external LLM/paid API dependencies; third-party OSS libraries disclosed in `README.md`.
 - **Auth & Authorization:** JWT in memory + rotating `HttpOnly` refresh cookie (`RefreshSession`), signed `savepoint_media` cookies, `bcrypt` password hashing, `CANDIDATE` / `RECRUITER` role middleware, `express-rate-limit` on auth/writes.
-- **Hosting & Scalability:** Single-process Node + Socket.IO (`0.63 KB` snapshots) with single-transaction deadlock-ordered PostgreSQL advisory locks (`render.yaml` Blueprint ready for Render + PostgreSQL); horizontal multi-node Socket.IO (`@socket.io/redis-adapter`) documented as post-hackathon scale-out path.
+- **Hosting & Scalability:** Single-process Node + Socket.IO (`0.64 KB` snapshots) with single-transaction deadlock-ordered PostgreSQL advisory locks (`SAVEPOINT`-isolated ops, `render.yaml` Blueprint ready for Render + PostgreSQL); horizontal multi-node Socket.IO (`@socket.io/redis-adapter`) documented as post-hackathon scale-out path.
 - **Performance & Testing:**
-  - `3 ms – 8 ms` in-app snapshot restore; `87 – 117 ms` (median `100 ms`) local / `103 ms` live tunnel cold offline reload restore.
+  - `2 ms – 8 ms` in-app snapshot restore; `84 – 99 ms` (median `87 ms`) local / `110 ms` live tunnel cold offline reload restore.
   - `100% (5/5)` repeated offline crash recovery rate.
-  - `7 ms – 16 ms` delta operation sync & offline reconciliation; `49 ms` live-tunnel reconnect + revalidation.
-  - `9/9` shared unit tests, `7/7` server invariant tests, `2/2` client outbox concurrency tests (`18/18`), plus `9/9` Playwright E2E/QA tests across `7` specs passing (`33.2s`, `0` console errors).
+  - `9 ms – 16 ms` delta operation sync & offline reconciliation; `48 ms` live-tunnel reconnect + revalidation.
+  - `10/10` shared unit tests, `7/7` server invariant tests, `5/5` client outbox concurrency tests (`22/22`), plus `9/9` Playwright E2E/QA tests across `7` specs (`33.7s`, `0` console errors, `0` overflow at `360px`/`768px`/`1280px`).
 
 ---
 

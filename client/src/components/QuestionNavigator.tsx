@@ -6,6 +6,7 @@ export interface NavQuestionItem {
   order: number;
   answered: boolean;
   flagged: boolean;
+  rejected?: boolean;
 }
 
 export function QuestionNavigator({
@@ -32,7 +33,7 @@ export function QuestionNavigator({
           const statusLabel = [
             `Question ${q.order}`,
             isCurrent ? 'current' : null,
-            q.answered ? 'answered' : 'unanswered',
+            q.rejected ? 'not saved' : q.answered ? 'answered' : 'unanswered',
             q.flagged ? 'flagged' : null,
           ]
             .filter(Boolean)
@@ -49,13 +50,15 @@ export function QuestionNavigator({
                 'relative h-10 sm:h-11 rounded-control border font-mono text-[13px] font-medium tabular-nums flex items-center justify-center transition-colors cursor-pointer',
                 isCurrent
                   ? 'border-accent bg-accent text-white'
-                  : q.answered
-                    ? 'border-state-saved-fg/30 bg-state-saved-bg text-state-saved-fg'
-                    : 'border-border bg-surface text-text-2 hover:border-border-strong'
+                  : q.rejected
+                    ? 'border-state-error-fg/60 bg-state-error-bg text-state-error-fg'
+                    : q.answered
+                      ? 'border-state-saved-fg/30 bg-state-saved-bg text-state-saved-fg'
+                      : 'border-border bg-surface text-text-2 hover:border-border-strong'
               )}
             >
               <span>{q.order}</span>
-              {q.answered && !isCurrent && (
+              {q.answered && !q.rejected && !isCurrent && (
                 <Check
                   className="h-3 w-3 absolute bottom-1 right-1"
                   strokeWidth={2.2}

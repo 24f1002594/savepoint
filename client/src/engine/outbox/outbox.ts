@@ -32,13 +32,26 @@ const pendingDrafts = new Map<
   }
 >();
 
+const MAX_OPS_PER_BATCH = 25;
+
 let lastOfflineWatermarkMs: number | null = null;
+let currentOutageOfflineMs = 0;
 let flushingPromise: Promise<void> | null = null;
 let reflushRequested = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+const inFlightOpIds = new Set<string>();
+let failedHeadOpId: string | null = null;
+let consecutiveBatchFailures = 0;
 
 export function resetOfflineWatermark() {
   lastOfflineWatermarkMs = null;
+  currentOutageOfflineMs = 0;
+}
+
+export function resetOutboxFailureTracking() {
+  failedHeadOpId = null;
+  consecutiveBatchFailures = 0;
+  inFlightOpIds.clear();
 }
 
 export async function refreshOutboxState(): Promise<OutboxEntry[]> {
@@ -126,7 +139,7 @@ async function commitToOutbox(params: {
     updatedAt: Date.now(),
   });
 
-  // Compute incremental offline delta so total sum(offlineMs) reflects true offline duration
+  // Compute incremental offline delta and running outage total up to this op
   let offlineMs = 0;
   if (!store.online) {
     const now = Date.now();
@@ -134,16 +147,20 @@ async function commitToOutbox(params: {
       lastOfflineWatermarkMs ?? store.offlineStartedAtMs ?? now;
     offlineMs = Math.max(0, now - anchor);
     lastOfflineWatermarkMs = now;
+    currentOutageOfflineMs += offlineMs;
     store.setOfflineTracking({
       offlineUsedMs: store.offlineUsedMs + offlineMs,
     });
   } else {
     lastOfflineWatermarkMs = null;
+    currentOutageOfflineMs = 0;
   }
 
   const existingQueue = await idbGetOutbox();
+  // Never coalesce or delete an op that is currently transmitting in an active HTTP request (R12)
   const existingSameField = existingQueue.find(
     (item) =>
+      !inFlightOpIds.has(item.opId) &&
       item.entityType === params.entityType &&
       item.entityId === params.entityId &&
       item.fieldKey === params.fieldKey
@@ -170,6 +187,7 @@ async function commitToOutbox(params: {
     deviceId: store.deviceId,
     epoch: params.epoch,
     offlineMs: combinedOfflineMs,
+    offlineTotalAtOpMs: !store.online ? currentOutageOfflineMs : 0,
     clientTs: Date.now(),
     createdAt: Date.now(),
     retryCount: 0,
@@ -362,174 +380,242 @@ export async function flushOutbox(): Promise<void> {
   flushingPromise = (async () => {
     do {
       reflushRequested = false;
-      const store = useEngineStore.getState();
-      if (!store.online) {
-        store.setSyncState('offline');
-        return;
-      }
 
-      const queue = await refreshOutboxState();
-      if (queue.length === 0) {
-        await processPendingSubmits();
-        store.setSyncState(
-          store.pendingConflictsCount > 0 ? 'needs_attention' : 'saved'
-        );
-        continue;
-      }
-
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-        retryTimer = null;
-      }
-
-      store.setSyncState('syncing');
-      const startedAt = performance.now();
-
-      try {
-        const payloadOps = queue.map(
-          ({ createdAt: _c, retryCount: _r, ...syncOp }) => syncOp
-        );
-
-        const response = await apiFetch<{
-          results: OpBatchResult[];
-          serverTime: string;
-        }>('/api/ops/batch', {
-          method: 'POST',
-          body: JSON.stringify({ ops: payloadOps }),
-        });
-
-        const elapsedMs = Math.round(performance.now() - startedAt);
-        store.setMetric('lastOpLatencyMs', elapsedMs);
-        if (queue.some((q) => q.offlineMs > 0)) {
-          store.setMetric('lastReconcileMs', elapsedMs);
+      while (true) {
+        const store = useEngineStore.getState();
+        if (!store.online) {
+          store.setSyncState('offline');
+          return;
         }
 
-        const db = await getDB();
-        let sawConflict = false;
-        let mergedCount = 0;
-        let autoMergedStaleCount = 0;
-        let supersededCount = 0;
-        let userConflictsCount = 0;
-        const reconciledEntityIds = new Set<string>();
-        const wasOfflineBatch = queue.some((q) => q.offlineMs > 0);
+        const queue = await refreshOutboxState();
+        if (queue.length === 0) {
+          failedHeadOpId = null;
+          consecutiveBatchFailures = 0;
+          await processPendingSubmits();
+          const hasRejections =
+            Object.keys(useEngineStore.getState().rejectedOps).length > 0;
+          store.setSyncState(
+            hasRejections
+              ? 'error'
+              : store.pendingConflictsCount > 0
+                ? 'needs_attention'
+                : 'saved'
+          );
+          break;
+        }
 
-        for (const res of response.results) {
-          const queuedOp = queue.find((q) => q.opId === res.opId);
-          if (!queuedOp) continue;
+        if (retryTimer) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
 
-          const key = entityCompositeKey(
-            res.entityType,
-            res.entityId,
-            res.fieldKey
+        store.setSyncState('syncing');
+        const singleOpMode = consecutiveBatchFailures >= 3;
+        const chunk = queue.slice(0, singleOpMode ? 1 : MAX_OPS_PER_BATCH);
+        const headId = chunk[0]?.opId ?? null;
+
+        for (const op of chunk) inFlightOpIds.add(op.opId);
+        const startedAt = performance.now();
+
+        try {
+          const payloadOps = chunk.map(
+            ({ createdAt: _c, retryCount: _r, ...syncOp }) => syncOp
           );
 
-          if (res.status === 'APPLIED' || res.status === 'DUPLICATE') {
-            if (res.status === 'APPLIED' && res.entityType === 'attempt') {
-              mergedCount += 1;
-              reconciledEntityIds.add(res.entityId);
-              if (res.reason?.toLowerCase().includes('earlier session')) {
-                autoMergedStaleCount += 1;
+          const response = await apiFetch<{
+            results: OpBatchResult[];
+            serverTime: string;
+          }>('/api/ops/batch', {
+            method: 'POST',
+            body: JSON.stringify({ ops: payloadOps }),
+          });
+
+          const elapsedMs = Math.round(performance.now() - startedAt);
+          store.setMetric('lastOpLatencyMs', elapsedMs);
+          if (chunk.some((q) => q.offlineMs > 0)) {
+            store.setMetric('lastReconcileMs', elapsedMs);
+          }
+
+          failedHeadOpId = null;
+          consecutiveBatchFailures = 0;
+
+          const db = await getDB();
+          let sawConflict = false;
+          let mergedCount = 0;
+          let autoMergedStaleCount = 0;
+          let supersededCount = 0;
+          let userConflictsCount = 0;
+          const reconciledEntityIds = new Set<string>();
+          const wasOfflineBatch = chunk.some((q) => q.offlineMs > 0);
+          const appliedVersionsByField = new Map<string, number>();
+
+          for (const res of response.results) {
+            const queuedOp = chunk.find((q) => q.opId === res.opId);
+            if (!queuedOp) continue;
+
+            const key = entityCompositeKey(
+              res.entityType,
+              res.entityId,
+              res.fieldKey
+            );
+
+            if (res.status === 'APPLIED' || res.status === 'DUPLICATE') {
+              useEngineStore.getState().clearRejectedOp(res.fieldKey);
+              appliedVersionsByField.set(key, res.appliedVersion);
+              if (res.status === 'APPLIED' && res.entityType === 'attempt') {
+                mergedCount += 1;
+                reconciledEntityIds.add(res.entityId);
+                if (res.reason?.toLowerCase().includes('earlier session')) {
+                  autoMergedStaleCount += 1;
+                }
               }
-            }
-            const existing = await db.get('entities', key);
-            await db.put('entities', {
-              key,
-              entityType: res.entityType,
-              entityId: res.entityId,
-              fieldKey: res.fieldKey,
-              value: existing?.value ?? queuedOp.value,
-              version: res.appliedVersion,
-              flagged: res.flagged,
-              flagReason: res.reason,
-              updatedAt: Date.now(),
-            });
-            await idbDeleteOutbox(res.opId);
-          } else if (res.status === 'CONFLICT') {
-            sawConflict = true;
-            reconciledEntityIds.add(res.entityId);
-            if (res.policy === 'active-device-wins') {
-              supersededCount += 1;
+              const existing = await db.get('entities', key);
               await db.put('entities', {
                 key,
                 entityType: res.entityType,
                 entityId: res.entityId,
                 fieldKey: res.fieldKey,
-                value: res.serverValue,
+                value: existing?.value ?? queuedOp.value,
                 version: res.appliedVersion,
+                flagged: res.flagged,
+                flagReason: res.reason,
                 updatedAt: Date.now(),
               });
-            } else if (res.policy === 'user-resolves') {
-              userConflictsCount += 1;
+              await idbDeleteOutbox(res.opId);
+            } else if (res.status === 'CONFLICT') {
+              sawConflict = true;
+              reconciledEntityIds.add(res.entityId);
+              if (res.policy === 'active-device-wins') {
+                supersededCount += 1;
+                await db.put('entities', {
+                  key,
+                  entityType: res.entityType,
+                  entityId: res.entityId,
+                  fieldKey: res.fieldKey,
+                  value: res.serverValue,
+                  version: res.appliedVersion,
+                  updatedAt: Date.now(),
+                });
+              } else if (res.policy === 'user-resolves') {
+                userConflictsCount += 1;
+              }
+              await idbDeleteOutbox(res.opId);
+            } else if (res.status === 'REJECTED') {
+              const reason = res.reason ?? 'Rejected by server.';
+              useEngineStore
+                .getState()
+                .setRejectedOp(res.fieldKey, res.entityId, reason);
+              if (typeof window !== 'undefined') {
+                toast.error(`Answer not saved: ${reason}`);
+              }
+              await idbDeleteOutbox(res.opId);
             }
-            await idbDeleteOutbox(res.opId);
-          } else if (res.status === 'REJECTED') {
-            await idbDeleteOutbox(res.opId);
           }
-        }
 
-        const shouldShowReconcileSummary =
-          supersededCount > 0 ||
-          autoMergedStaleCount > 0 ||
-          userConflictsCount > 0 ||
-          (wasOfflineBatch && mergedCount > 0);
+          // Advance baseVersion on any newer post-flight outbox entries for fields just committed
+          if (appliedVersionsByField.size > 0) {
+            const latestQueue = await idbGetOutbox();
+            for (const pending of latestQueue) {
+              const key = entityCompositeKey(
+                pending.entityType,
+                pending.entityId,
+                pending.fieldKey
+              );
+              const committedVer = appliedVersionsByField.get(key);
+              if (committedVer !== undefined && pending.baseVersion < committedVer) {
+                await idbPutOutbox({ ...pending, baseVersion: committedVer });
+              }
+            }
+          }
 
-        if (shouldShowReconcileSummary && typeof window !== 'undefined') {
-          const parts: string[] = [];
-          if (mergedCount > 0 && (wasOfflineBatch || autoMergedStaleCount > 0 || supersededCount > 0)) {
-            parts.push(
-              `${mergedCount} offline ${mergedCount === 1 ? 'answer' : 'answers'} ${autoMergedStaleCount > 0 ? 'merged' : 'synced'}`
+          const shouldShowReconcileSummary =
+            supersededCount > 0 ||
+            autoMergedStaleCount > 0 ||
+            userConflictsCount > 0 ||
+            (wasOfflineBatch && mergedCount > 0);
+
+          if (shouldShowReconcileSummary && typeof window !== 'undefined') {
+            const parts: string[] = [];
+            if (
+              mergedCount > 0 &&
+              (wasOfflineBatch || autoMergedStaleCount > 0 || supersededCount > 0)
+            ) {
+              parts.push(
+                `${mergedCount} offline ${mergedCount === 1 ? 'answer' : 'answers'} ${autoMergedStaleCount > 0 ? 'merged' : 'synced'}`
+              );
+            }
+            if (supersededCount > 0) {
+              parts.push(
+                `${supersededCount} replaced by a newer answer from the active session`
+              );
+            }
+            if (userConflictsCount > 0) {
+              parts.push(
+                `${userConflictsCount} ${userConflictsCount === 1 ? 'conflict needs' : 'conflicts need'} review`
+              );
+            }
+            const summary = parts.join(' · ') || 'Offline edits reconciled cleanly';
+            toast.info(summary);
+            window.dispatchEvent(
+              new CustomEvent('savepoint:reconcile-summary', {
+                detail: {
+                  summary,
+                  entityIds: Array.from(reconciledEntityIds),
+                  hasConflicts: supersededCount > 0 || userConflictsCount > 0,
+                },
+              })
             );
           }
-          if (supersededCount > 0) {
-            parts.push(
-              `${supersededCount} replaced by a newer answer from the active session`
-            );
-          }
-          if (userConflictsCount > 0) {
-            parts.push(
-              `${userConflictsCount} ${userConflictsCount === 1 ? 'conflict needs' : 'conflicts need'} review`
-            );
-          }
-          const summary = parts.join(' · ') || 'Offline edits reconciled cleanly';
-          toast.info(summary);
-          window.dispatchEvent(
-            new CustomEvent('savepoint:reconcile-summary', {
-              detail: {
-                summary,
-                entityIds: Array.from(reconciledEntityIds),
-                hasConflicts: supersededCount > 0 || userConflictsCount > 0,
-              },
-            })
-          );
-        }
 
-        await refreshOutboxState();
-        if (sawConflict) {
-          await refreshConflicts();
-        }
-        await processPendingSubmits();
+          await refreshOutboxState();
+          if (sawConflict) {
+            await refreshConflicts();
+          }
 
-        const latestState = useEngineStore.getState();
-        latestState.setLastSyncAt(Date.now());
-        if (!reflushRequested) {
-          latestState.setSyncState(
-            latestState.pendingConflictsCount > 0 ? 'needs_attention' : 'saved'
-          );
-        }
-      } catch (err) {
-        reflushRequested = false;
-        const msg =
-          err instanceof Error ? err.message : 'Unable to sync pending changes';
-        if (!navigator.onLine) {
-          store.setOnline(false);
-          store.setSyncState('offline');
-        } else {
+          const latestState = useEngineStore.getState();
+          latestState.setLastSyncAt(Date.now());
+          // Continue chunk loop if more ops remain in IDB
+        } catch (err) {
+          for (const op of chunk) inFlightOpIds.delete(op.opId);
+          reflushRequested = false;
+          const msg =
+            err instanceof Error ? err.message : 'Unable to sync pending changes';
+
+          if (!navigator.onLine) {
+            store.setOnline(false);
+            store.setSyncState('offline');
+            return;
+          }
+
+          consecutiveBatchFailures =
+            failedHeadOpId === headId ? consecutiveBatchFailures + 1 : 1;
+          failedHeadOpId = headId;
+
+          // If single-op isolation fails on a bad op, surface the error & isolate it so later ops keep flushing
+          if (singleOpMode && chunk.length === 1 && consecutiveBatchFailures >= 4) {
+            const badOp = chunk[0];
+            useEngineStore
+              .getState()
+              .setRejectedOp(badOp.fieldKey, badOp.entityId, msg);
+            if (typeof window !== 'undefined') {
+              toast.error(`Change could not be saved: ${msg}`);
+            }
+            await idbDeleteOutbox(badOp.opId);
+            await refreshOutboxState();
+            failedHeadOpId = null;
+            consecutiveBatchFailures = 0;
+            continue;
+          }
+
           store.setSyncState('error', msg);
           retryTimer = setTimeout(() => {
             void flushOutbox();
           }, 4000);
+          return;
+        } finally {
+          for (const op of chunk) inFlightOpIds.delete(op.opId);
         }
-        return;
       }
     } while (reflushRequested && useEngineStore.getState().online);
   })().finally(() => {

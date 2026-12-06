@@ -1,12 +1,19 @@
 # SavePoint
 
-**Assessments that never lose your place.**  
-SNH'26 · SpectoV National Hackathon · Web Development Track · Challenge `SNH-WD-01 (StateSync Web)`
+**One deterministic StateSync engine powering three cross-device offline workflows.**  
+SNH'26 · SpectoV National Hackathon · Web Development Track · Challenge `SNH-WD-01 (StateSync Web)` · Project ID `SNH-7P6PKZ8J`
 
-- **Live Tunnel URL (current session):** `https://already-perception-parish-mineral.trycloudflare.com` (also runnable locally at `http://localhost:4000`; see `docs/demo-script.md` and Demo Accounts below)
-- **Built-In Interactive Judge Simulator:** `/demo` (side-by-side Laptop A vs Tablet B split-screen simulator)
+SavePoint solves dropped connections, device switches, and browser crashes across stateful web workflows by pairing per-field versioned PostgreSQL/IndexedDB sync with per-device session snapshots. It powers **one StateSync engine across three host workflows**: **(1)** timed candidate assessments (`/attempt/:id`), **(2)** candidate intake/pre-test forms (`/pretest/:testId`), and **(3)** the 4-step recruiter test builder (`/recruiter/builder`).
 
-SavePoint is a hiring assessment platform built on a deterministic **StateSync Engine** that restores a person's exact working state—current question, scroll position, focused input and cursor selection, flags, half-typed drafts, and server-authoritative remaining time—across devices, offline periods, and browser crashes.
+- **Live Demo URL (session tunnel):** `https://already-perception-parish-mineral.trycloudflare.com` (Render blueprint in [render.yaml](render.yaml) · local `http://localhost:4000`)
+- **Built-In Two-Device Judge Simulator:** `/demo` (or tap **"Open two-device demo"** on `/signin`)
+
+### Judge Quick Path (2 Minutes)
+1. Open `/signin` and click **"Open two-device demo"** (`/demo`) — or open two browser windows side by side.
+2. On **Device A (Laptop)**, click **"Try as candidate"** (`candidate@savepoint.dev`), start *"Frontend Systems & State Architecture"*, jump to Question 7, and click **Drop Offline**.
+3. While offline, flag questions and type a partial response — tap **Inspector** (`Ctrl + .`) anytime to inspect live outbox ops and offline allowance.
+4. On **Device B (Tablet)**, sign in via **"Try as candidate"**, click **Resume here** on the hero Resume Card (`Restored:` state types + active epoch/role permissions), and confirm takeover (`epoch 2`).
+5. Reconnect **Device A** to observe stale-epoch reconciliation summary (`reconcile-summary-banner`) + switch to **"Try as recruiter"** (`/recruiter/tests`) to view the **Audit Event Timeline** (`STARTED`, `OFFLINE_END`, `TAKEOVER`).
 
 ---
 
@@ -15,15 +22,31 @@ SavePoint is a hiring assessment platform built on a deterministic **StateSync E
 - **Whole-State Reconstruction:** Separates per-field versioned entity state (`entity_fields`) from per-(device, workflow, entity) UI context (`session_snapshots`: route, question index, paged/list view style, throttled scroll position, focus/cursor, navigator state, drafts) with `keepalive` capture on tab switch/close.
 - **Offline-First Outbox, Crash Recovery & Offline Submit Queueing:** Edits persist immediately to IndexedDB (`idb`) and queue in a persistent outbox (`opId`, `baseVersion`, `deviceId`, `epoch`, `offlineMs`). A `vite-plugin-pwa` service worker precaches the app shell and caches `/api/media` WebP diagrams (`CacheFirst`), offline test submissions queue reliably for auto-finalization on reconnect, and recruiter assessments/attempts remain readable offline.
 - **Multiple Attempts & Comprehensive 4-Type Assessments:** Assessments configure per-test `maxAttempts` (`1–10`, schema default `1`, `3` on seeded demo tests) and isolate per-attempt state, attempt badges, and preserved history; expected answers & explanations remain withheld from candidates while the test is `PUBLISHED` and unlock only when `ENDED`. Supports Single Choice, Multi Choice (checkboxes), Integer, and Word-Limited Short Text questions alongside 3-tier WebP (`480w`/`960w`/`1440w`) technical diagrams.
-- **Server-Owned Time & Offline Budget:** Attempt deadlines are computed server-side (`min(started_at + duration, window_end)`). Clients measure clock offset via `/api/time` for display only. Batch reconnects compare `max(serverMeasuredOfflineMs, sumClientOfflineMs)` once per `(attemptId, deviceId)` batch rather than double-charging individual ops; offline work beyond the per-test budget or grace window is stored, flagged (`LATE_ANSWER_FLAGGED`), excluded from default automated scoring, and surfaced to the recruiter.
-- **Cross-Device Resume & Takeover Epochs:** One active device owns an attempt at a time. Resuming elsewhere prompts takeover confirmation, increments `session_epoch`, locks the previous device via Socket.IO (`attempt:superseded`), and prevents duplicate tabs on the same device via `BroadcastChannel`. Candidate home filters and granular builder questions (`question.<uid>`) sync cleanly across devices.
-- **Hardened Security Posture:** HTTP-only revocable & rotating refresh tokens (`RefreshSession`), signed `savepoint_media` authorization cookies (`401` unauthenticated / `403` unauthorized draft media), strict Helmet CSP without `'unsafe-inline'` scripts, and non-privileged public signup.
+- **Server-Owned Time & Offline Budget:** Attempt deadlines are computed server-side (`min(started_at + duration, window_end)`). Clients measure clock offset via `/api/time` for display only. Batch reconnects charge `max(serverMeasuredOfflineMs, sumClientOfflineMs)` once per `(attemptId, deviceId)` batch and track cumulative running outage per op (`offlineTotalAtOpMs`) so within-budget answers stay clean while post-budget answers are flagged (`LATE_ANSWER_FLAGGED`, `offline_budget_exceeded`).
+- **Resilient Chunked Outbox & Savepoint Isolation:** Outbox flushes chunk at 25 ops/request until drained (falling back to single-op isolation after 3 consecutive batch errors), prevent deleting in-flight ops during coalescing, surface server `REJECTED` reasons visibly (`rejectedOps` + navigator/banner error), and isolate each op server-side via Postgres `SAVEPOINT` inside a single 30 s advisory-locked transaction.
+- **Cross-Device Resume & Takeover Epochs:** One active device owns an attempt at a time. Resuming elsewhere prompts takeover confirmation, increments `session_epoch`, locks the previous device via Socket.IO (`attempt:superseded`) with a takeover safety cooldown, and prevents duplicate tabs on the same device via `BroadcastChannel`. Candidate home filters and granular builder questions (`question.<uid>`) sync cleanly across devices.
+- **Hardened Security Posture:** HTTP-only revocable & rotating refresh tokens (`RefreshSession` with 4 s `ROTATED` grace), signed `savepoint_media` authorization cookies (`401`/`403`), non-wildcard dynamic CSP `connectSrc`, production CORS restriction (`NODE_ENV=production`), `/api/ready` live DB probe, and `ENABLE_DEMO_AUTH` toggle.
 - **Per-Field Conflict Policy Registry (`shared/`):**
-  - `user-resolves` (candidate details, recruiter test-builder drafts) → 3-way merge screen (`Original · This device · Other device`).
-  - `active-device-wins` (attempt answers & flags) → current `session_epoch` takes precedence; stale offline edits are preserved in `conflicts` + `ops_log` with a plain-language explanation.
+  - `user-resolves` (candidate details, recruiter test-builder drafts) → 3-way merge screen (`Original · This device · Other device`, including granular `question.<uid>` sub-merge).
+  - `active-device-wins` (attempt answers & flags) → current `session_epoch` takes precedence; stale offline edits record in `conflicts` + `ops_log` and display a post-reconnect reconciliation summary banner.
   - `server-authoritative` (`deadline_at`, `status`, `score`) → server always wins.
 - **Recruiter Suite & Audit Timeline:** Lazy-loaded Linear-inspired dashboard with a resumable 4-step test builder, live **Extend** and **End Test** controls, attempts table, and a vertical **Audit Event Timeline** (`STARTED`, `OFFLINE_END`, `TAKEOVER`, `LATE_ANSWER_FLAGGED`, `EXTENDED`, `ENDED`, `SUBMITTED`).
-- **Live State Inspector (`Ctrl + .`) & Judge Simulator (`/demo`):** Geist Mono drawer showing live workflow, step, device ID, `session_epoch`, pending outbox queue, measured clock offset, offline allowance, and sync metrics, plus a built-in side-by-side **Two-Device Split-Screen Simulator** (`/demo`) with isolated virtual devices and offline switches.
+- **Live State Inspector (`Ctrl + .` or Header Button) & Judge Simulator (`/demo`):** Enabled by default (`VITE_ENABLE_INSPECTOR=false` disables) with mobile/tablet tap buttons and a side-by-side **Two-Device Split-Screen Simulator** (`/demo`) driven by live iframe telemetry.
+
+---
+
+## Challenge State Types Mapping (`SNH-WD-01`)
+
+| State Type (Brief Requirement) | Concrete SavePoint Mechanism |
+|---|---|
+| **UI position** | Question index / builder step, `viewStyle` (`paged`/`list`), `scrollY`, focused input & cursor selection (`session_snapshots.uiState`) |
+| **Unsaved work** | Offline `SHORT_TEXT`, `INTEGER`, choice, and `question.<uid>` builder drafts persisted immediately to IndexedDB + outbox |
+| **Workflow stage** | `pre_test` -> `IN_PROGRESS` (`question`/`review`) -> `SUBMITTED`/`EXPIRED`, plus builder steps `1–4` |
+| **Selected components** | Navigator sheet open state, active tab, flagged questions, active home filter preference |
+| **Temporary calculations** | Live word count (`minWords`/`maxWords`), client clock offset (`clockOffsetMs`), running `offlineUsedMs` allowance |
+| **Navigation state** | Active route, step index, hero **Resume Card** with explicit restored-state checklist & cross-device CTA |
+| **Permissions** | Role (`CANDIDATE`/`RECRUITER`) + exclusive attempt epoch lock (`activeDeviceId`, `sessionEpoch`, `BroadcastChannel` guard) |
+| **Partially completed actions** | Chunked offline outbox queue (25/batch), `pendingAttemptSubmits` offline submit queue, unresolved 3-way merge conflicts |
 
 ---
 
@@ -99,13 +122,13 @@ npm run test:e2e   # Playwright two-device E2E + 3-way merge + 5x crash benchmar
 | Metric | Measured Result |
 |---|---|
 | Repeated offline crash recovery rate (5 forced tab-close runs) | `5 / 5 (100%)` |
-| In-app snapshot restore (`lastRestoreMs`, Inspector) | `3 ms – 8 ms` |
-| Cold offline reload restore (5 runs: `87, 100, 107, 95, 117 ms`; live tunnel: `103 ms`) | `100 ms` median local / `103 ms` live tunnel |
-| Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `7 ms` (Device B) / `16 ms` (Device A reconcile) |
-| Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `16 ms` flush / `49 ms` full reconnect revalidate |
-| Session snapshot payload size | `0.63 KB` |
-| Automated unit & E2E verification (`vitest` + `playwright`) | `9/9` shared + `7/7` server + `2/2` client (`18/18`); `9/9` E2E tests across `7` specs (`33.2s`, `0` console errors) |
-| Design QA (Light/Dark WCAG AA, 360/768/1280/200% zoom, console errors) | `0` overflow, `0` console errors |
+| In-app snapshot restore (`lastRestoreMs`, Inspector) | `2 ms – 8 ms` |
+| Cold offline reload restore (5 runs: `84, 87, 84, 87, 99 ms`; live tunnel: `110 ms`) | `87 ms` median local / `110 ms` live tunnel |
+| Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `9 ms` (Device B) / `16 ms` (Device A reconcile) |
+| Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `16 ms` flush / `48 ms` full reconnect revalidate |
+| Session snapshot payload size | `0.64 KB` |
+| Automated unit & E2E verification (`vitest` + `playwright`) | `10/10` shared + `7/7` server + `5/5` client (`22/22`); `9/9` E2E tests across `7` specs (`33.7s`, `0` console errors) |
+| Design QA (Light/Dark WCAG AA, `360px`/`768px`/`1280px` width overflow, console errors) | `0` overflow, `0` console errors |
 
 ### UI & Design System Showcase
 Visit `/docs/design` in the running app to inspect live tokens, typography, all 7 `StatePill` states, and primitives. Screenshots from the automated QA run are stored in `docs/screenshots/`:
@@ -123,4 +146,5 @@ Visit `/docs/design` in the running app to inspect live tokens, typography, all 
 - **Frontend:** React 19, TypeScript, Vite, React Router, Zustand, Tailwind CSS, Radix UI primitives, Lucide icons, Sonner, React Hook Form, Zod, `idb`, `vite-plugin-pwa` (Workbox), `@fontsource/geist-sans`, `@fontsource/geist-mono`.
 - **Backend & Database:** Node.js, Express 5, Socket.IO, Prisma ORM, PostgreSQL, `jsonwebtoken`, `bcryptjs`, `cors`, `helmet`, `express-rate-limit`.
 - **Testing:** Vitest, Playwright.
-- **Development Disclosure:** Built from an empty repository starting 1 Dec 2026 with AI-assisted coding and architecture tooling; every module in `shared/`, `server/`, `client/`, and `e2e/` was reviewed, tested, and verified end-to-end.
+- **License:** [MIT License](LICENSE) (`© 2026 Ravi Kumar K`).
+- **Development Disclosure:** Built starting 1 Dec 2026 with AI-assisted coding and architecture tooling; every module in `shared/`, `server/`, `client/`, and `e2e/` was reviewed, tested, and verified end-to-end by the author.

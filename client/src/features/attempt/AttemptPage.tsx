@@ -130,6 +130,25 @@ function parseMultiAnswer(raw: string | undefined): string[] {
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
+function truncateToMaxWords(text: string, maxWords: number): string {
+  if (maxWords <= 0) return '';
+  let wordsSeen = 0;
+  let inWord = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const isSpace = /\s/.test(text[i]);
+    if (!isSpace && !inWord) {
+      wordsSeen += 1;
+      if (wordsSeen > maxWords) {
+        return text.slice(0, i).trimEnd();
+      }
+      inWord = true;
+    } else if (isSpace) {
+      inWord = false;
+    }
+  }
+  return text;
+}
+
 // === 1. STATE, REFS & DEVICE LOCK GUARD ===
 export function AttemptPage() {
   const { attemptId } = useParams<{ attemptId: string }>();
@@ -142,6 +161,7 @@ export function AttemptPage() {
     offlineBudgetSec,
     inspectorOpen,
     setInspectorOpen,
+    rejectedOps,
     supersededByDeviceLabel,
     setSupersededByDeviceLabel,
     setOfflineTracking,
@@ -277,6 +297,7 @@ export function AttemptPage() {
           flaggedQuestionIds: flaggedIds,
           unsavedCount: useEngineStore.getState().outboxItems.length,
           offlineUsedMs: useEngineStore.getState().offlineUsedMs,
+          sessionEpoch: attempt.sessionEpoch,
         },
         syncRemote,
         keepalive,
@@ -713,19 +734,39 @@ export function AttemptPage() {
     saveContextSnapshot(currentIdx, true, 'review');
   };
 
+  const lastWordLimitToastRef = useRef(0);
+
   const handleAnswerChange = (
     questionId: string,
     value: string,
     immediate = false
   ) => {
     if (!attemptId || !attempt || isDeviceLocked) return;
-    setAnswers((prev) => ({ ...prev, [questionId]: value }));
+    let nextValue = value;
+    const question = questions.find((item) => item.id === questionId);
+    if (
+      question?.type === 'SHORT_TEXT' &&
+      question.maxWords !== null &&
+      question.maxWords !== undefined &&
+      question.maxWords > 0
+    ) {
+      const prevWords = countWords(answers[questionId] ?? '');
+      const nextWords = countWords(value);
+      if (nextWords > question.maxWords && nextWords > prevWords) {
+        nextValue = truncateToMaxWords(value, question.maxWords);
+        if (Date.now() - lastWordLimitToastRef.current > 2000) {
+          lastWordLimitToastRef.current = Date.now();
+          toast.warning(`Maximum ${question.maxWords} words allowed for Q${question.order}.`);
+        }
+      }
+    }
+    setAnswers((prev) => ({ ...prev, [questionId]: nextValue }));
     enqueueFieldChange(
       {
         entityType: 'attempt',
         entityId: attemptId,
         fieldKey: `answer.${questionId}`,
-        value,
+        value: nextValue,
         epoch: attempt.sessionEpoch,
       },
       immediate
@@ -889,8 +930,9 @@ export function AttemptPage() {
           ? parseMultiAnswer(answers[q.id]).length > 0
           : Boolean(answers[q.id]?.trim()),
         flagged: Boolean(flags[q.id]),
+        rejected: Boolean(rejectedOps[`answer.${q.id}`]),
       })),
-    [questions, answers, flags]
+    [questions, answers, flags, rejectedOps]
   );
 
   const unansweredCount = navItems.filter((n) => !n.answered).length;
@@ -967,6 +1009,7 @@ export function AttemptPage() {
     isPaged: boolean
   ) => {
     const selectedAnswer = answers[q.id] ?? '';
+    const rejection = rejectedOps[`answer.${q.id}`];
     const multiSelected = isMultiQuestion(q) ? parseMultiAnswer(selectedAnswer) : [];
     const isChoice = (isSingleQuestion(q) || isMultiQuestion(q)) && Boolean(q.options);
     const isAnswered = isMultiQuestion(q)
@@ -997,36 +1040,53 @@ export function AttemptPage() {
         className={cn(
           'flex-1 rounded-[12px] border bg-surface overflow-hidden flex flex-col',
           isPaged && 'shadow-sm sm:rounded-[14px]',
-          isAnswered ? 'border-state-saved-fg/65' : 'border-border'
+          rejection
+            ? 'border-state-error-fg/75'
+            : isAnswered
+              ? 'border-state-saved-fg/65'
+              : 'border-border'
         )}
       >
         {/* Status header strip */}
         <div
           className={cn(
             'px-3.5 sm:px-6 py-2 sm:py-3 flex items-center justify-between text-[12px] sm:text-[14px] font-medium',
-            isAnswered
-              ? 'bg-state-saved-bg text-state-saved-fg'
-              : 'bg-surface-2 text-text-2'
+            rejection
+              ? 'bg-state-error-bg text-state-error-fg'
+              : isAnswered
+                ? 'bg-state-saved-bg text-state-saved-fg'
+                : 'bg-surface-2 text-text-2'
           )}
         >
           <span>
-            {isAnswered
-              ? 'Answer saved'
-              : isMultiQuestion(q)
-                ? 'Select all matching options'
-                : isChoice
-                  ? 'Choose an option'
-                  : q.type === 'INTEGER'
-                    ? 'Enter a whole number'
-                    : 'Write your response'}
+            {rejection
+              ? 'Answer not saved'
+              : isAnswered
+                ? 'Answer saved'
+                : isMultiQuestion(q)
+                  ? 'Select all matching options'
+                  : isChoice
+                    ? 'Choose an option'
+                    : q.type === 'INTEGER'
+                      ? 'Enter a whole number'
+                      : 'Write your response'}
           </span>
           <span className="tabular-nums text-[12px] sm:text-[13px]">
-            {isAnswered ? 'Saved' : 'Not answered'}
+            {rejection ? 'Rejected' : isAnswered ? 'Saved' : 'Not answered'}
           </span>
         </div>
 
         {/* Body */}
         <div className={cn('flex-1 space-y-2.5 sm:space-y-4', isPaged ? 'p-3.5 sm:p-6' : 'p-3.5 sm:p-5')}>
+          {rejection && (
+            <div
+              role="alert"
+              data-testid={`rejection-error-${q.id}`}
+              className="rounded-control border border-state-error-fg/40 bg-state-error-bg px-3 py-2 text-[12px] sm:text-[13px] font-medium text-state-error-fg"
+            >
+              Answer not saved: {rejection.reason}
+            </div>
+          )}
           <div className="flex items-center gap-2.5 sm:gap-4">
             <span className="text-[12px] sm:text-[14px] font-semibold text-text shrink-0">
               {isMultiQuestion(q)

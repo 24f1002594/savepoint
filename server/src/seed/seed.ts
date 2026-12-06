@@ -905,10 +905,12 @@ async function main() {
         });
       });
     } else {
+      const keepEnded =
+        existing.status === 'ENDED' && process.env.SEED_RESET !== 'true';
       await prisma.test.update({
         where: { id: testSpec.id },
         data: {
-          status: 'PUBLISHED',
+          status: keepEnded ? 'ENDED' : 'PUBLISHED',
           windowStart,
           windowEnd,
           totalMarks,

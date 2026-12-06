@@ -58,6 +58,10 @@ export function ResumeCard({
   const offlineUsedSec = Math.floor((snapshot.transient.offlineUsedMs ?? 0) / 1000);
   const scrollPx = Math.round(snapshot.uiState.scrollY ?? 0);
   const hasCursor = Boolean(snapshot.uiState.focusedField);
+  const activeEpochNum =
+    attemptMeta?.sessionEpoch ?? snapshot.transient.sessionEpoch ?? 1;
+  const activeDeviceName = snapshot.deviceLabel || 'Previous device';
+  const roleLabel = isBuilder ? 'recruiter' : 'candidate';
   const isMobile = /Mobile|iPhone|Android/i.test(snapshot.deviceLabel || '');
 
   const progressSummary = isBuilder
@@ -103,6 +107,12 @@ export function ResumeCard({
             className="text-[12px] text-text-3 font-mono tabular-nums"
           >
             {restoredTypesLine}
+          </p>
+          <p
+            data-testid="resume-permissions"
+            className="text-[12px] text-text-2 font-mono tabular-nums"
+          >
+            Active on: {activeDeviceName} · epoch {activeEpochNum} · role: {roleLabel}
           </p>
         </div>
 

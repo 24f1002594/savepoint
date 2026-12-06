@@ -57,7 +57,7 @@ export function QuestionStrip({
           const statusLabel = [
             `Question ${q.order}`,
             isCurrent ? 'current' : null,
-            q.answered ? 'answered' : 'unanswered',
+            q.rejected ? 'not saved' : q.answered ? 'answered' : 'unanswered',
             q.flagged ? 'flagged' : null,
           ]
             .filter(Boolean)
@@ -72,17 +72,19 @@ export function QuestionStrip({
               onClick={() => onSelectQuestion(idx)}
               className={cn(
                 'relative h-7 w-7 sm:h-9 sm:w-9 shrink-0 rounded-full text-[12px] sm:text-[13px] font-medium tabular-nums flex items-center justify-center transition-colors cursor-pointer',
-                isCurrent && q.answered
-                  ? 'bg-state-saved-fg text-white ring-2 ring-state-saved-fg ring-offset-1 sm:ring-offset-2 ring-offset-surface'
-                  : isCurrent
-                    ? 'bg-accent text-white ring-2 ring-accent ring-offset-1 sm:ring-offset-2 ring-offset-surface'
-                    : q.answered
-                      ? 'bg-state-saved-bg text-state-saved-fg border border-state-saved-fg/25 hover:border-state-saved-fg/50'
-                      : 'bg-surface-2 text-text-2 border border-border hover:border-border-strong hover:text-text'
+                q.rejected
+                  ? 'bg-state-error-bg text-state-error-fg border border-state-error-fg/60 ring-1 ring-state-error-fg/40'
+                  : isCurrent && q.answered
+                    ? 'bg-state-saved-fg text-white ring-2 ring-state-saved-fg ring-offset-1 sm:ring-offset-2 ring-offset-surface'
+                    : isCurrent
+                      ? 'bg-accent text-white ring-2 ring-accent ring-offset-1 sm:ring-offset-2 ring-offset-surface'
+                      : q.answered
+                        ? 'bg-state-saved-bg text-state-saved-fg border border-state-saved-fg/25 hover:border-state-saved-fg/50'
+                        : 'bg-surface-2 text-text-2 border border-border hover:border-border-strong hover:text-text'
               )}
             >
               <span>{q.order}</span>
-              {q.answered && (
+              {q.answered && !q.rejected && (
                 <span
                   aria-hidden="true"
                   className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 sm:h-4 sm:w-4 items-center justify-center rounded-full bg-state-saved-fg text-white border border-surface"

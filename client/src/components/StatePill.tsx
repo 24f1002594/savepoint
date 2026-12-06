@@ -30,18 +30,22 @@ export function StatePill({ demoState }: { demoState?: PillSyncState }) {
     offlineUsedMs,
     offlineBudgetSec,
     pendingConflictsCount,
+    rejectedOps,
   } = useEngineStore();
 
   const [tick, setTick] = useState(0);
   const [announcedText, setAnnouncedText] = useState('');
 
+  const rejectedList = Object.values(rejectedOps);
   const activeForcedState = isQaToolsEnabled() ? forcedPillState : null;
   const effectiveState: PillSyncState =
     demoState ??
     activeForcedState ??
-    (pendingConflictsCount > 0 && syncState === 'saved'
-      ? 'needs_attention'
-      : syncState);
+    (rejectedList.length > 0
+      ? 'error'
+      : pendingConflictsCount > 0 && syncState === 'saved'
+        ? 'needs_attention'
+        : syncState);
 
   // Refresh relative "Xs ago" label gently every 5s
   useEffect(() => {
@@ -96,7 +100,10 @@ export function StatePill({ demoState }: { demoState?: PillSyncState }) {
       icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />,
     },
     error: {
-      label: "Can't save · Retry",
+      label:
+        rejectedList.length > 0
+          ? `${rejectedList.length} not saved`
+          : "Can't save · Retry",
       toneClass: 'bg-state-error-bg text-state-error-fg border-transparent',
       icon: <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />,
     },
@@ -217,9 +224,23 @@ export function StatePill({ demoState }: { demoState?: PillSyncState }) {
 
           {effectiveState === 'error' && (
             <div className="space-y-2">
-              <p className="text-[13px] text-state-error-fg">
-                {lastError || 'Network error while flushing changes.'}
-              </p>
+              {rejectedList.length > 0 ? (
+                <div className="space-y-1.5 text-[12px] text-state-error-fg">
+                  <p className="font-semibold">
+                    {rejectedList.length}{' '}
+                    {rejectedList.length === 1 ? 'answer was' : 'answers were'} rejected by the server:
+                  </p>
+                  <ul className="list-disc pl-4 space-y-1">
+                    {rejectedList.slice(0, 3).map((item) => (
+                      <li key={item.fieldKey}>{item.reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <p className="text-[13px] text-state-error-fg">
+                  {lastError || 'Network error while flushing changes.'}
+                </p>
+              )}
               <Button
                 size="sm"
                 variant="secondary"

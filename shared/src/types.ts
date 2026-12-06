@@ -61,6 +61,8 @@ export interface SyncOp {
   deviceId: string;
   epoch: number;
   offlineMs: number;
+  /** Running cumulative offline duration (ms) in this outage up to when this op was authored. */
+  offlineTotalAtOpMs?: number;
   clientTs: number;
 }
 
@@ -99,6 +101,7 @@ export interface SnapshotTransientState {
   flaggedQuestionIds?: string[];
   offlineUsedMs?: number;
   clockOffsetMs?: number;
+  sessionEpoch?: number;
 }
 
 export interface SessionSnapshotPayload {

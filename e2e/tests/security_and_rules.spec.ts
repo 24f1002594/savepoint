@@ -724,5 +724,138 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     };
     expect(resAfterEndJson.evaluations).toBeTruthy();
     expect(Object.keys(resAfterEndJson.evaluations ?? {}).length).toBe(15);
+
+    // 6. R1 per-op offline budget flagging (15-min outage on 10-min budget flags late ops ONLY, under-budget flags none)
+    const r1StartRes = await request.post('/api/tests/test-frontend-systems/start', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: { deviceId: 'dev-r1-check' },
+    });
+    expect(r1StartRes.status()).toBe(201);
+    const { attempt: r1Attempt } = (await r1StartRes.json()) as {
+      attempt: { id: string };
+    };
+
+    // Batch 1 (under budget: 300s < 600s) -> neither op flagged
+    const underBudgetRes = await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: {
+        ops: [
+          {
+            opId: `r1-under-1-${Date.now()}`,
+            entityType: 'attempt',
+            entityId: r1Attempt.id,
+            fieldKey: 'answer.test-frontend-systems-q1',
+            value:
+              'IndexedDB supports asynchronous structured storage and larger quotas without blocking the main thread',
+            baseVersion: 0,
+            deviceId: 'dev-r1-check',
+            epoch: 1,
+            offlineMs: 120_000,
+            offlineTotalAtOpMs: 120_000,
+            clientTs: Date.now(),
+          },
+          {
+            opId: `r1-under-2-${Date.now()}`,
+            entityType: 'attempt',
+            entityId: r1Attempt.id,
+            fieldKey: 'answer.test-frontend-systems-q3',
+            value:
+              'Pair a short-lived access JWT in memory with an httpOnly multi-day refresh token validated for tokenType on /api/auth/refresh',
+            baseVersion: 0,
+            deviceId: 'dev-r1-check',
+            epoch: 1,
+            offlineMs: 180_000,
+            offlineTotalAtOpMs: 300_000,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+    expect(underBudgetRes.status()).toBe(200);
+    const underBudgetJson = (await underBudgetRes.json()) as {
+      results: Array<{ status: string; flagged?: boolean }>;
+    };
+    expect(underBudgetJson.results[0].status).toBe('APPLIED');
+    expect(underBudgetJson.results[1].status).toBe('APPLIED');
+    expect(underBudgetJson.results[0].flagged).toBe(false);
+    expect(underBudgetJson.results[1].flagged).toBe(false);
+
+    // Batch 2 (preBatch = 300s, new outage 450s -> op1 at +150s (total 450s <= 600s), op2 at +450s (total 750s > 600s))
+    const splitBudgetRes = await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: {
+        ops: [
+          {
+            opId: `r1-early-${Date.now()}`,
+            entityType: 'attempt',
+            entityId: r1Attempt.id,
+            fieldKey: 'answer.test-frontend-systems-q4',
+            value: 'pagehide and visibilitychange',
+            baseVersion: 0,
+            deviceId: 'dev-r1-check',
+            epoch: 1,
+            offlineMs: 150_000,
+            offlineTotalAtOpMs: 150_000,
+            clientTs: Date.now(),
+          },
+          {
+            opId: `r1-late-${Date.now()}`,
+            entityType: 'attempt',
+            entityId: r1Attempt.id,
+            fieldKey: 'answer.test-frontend-systems-q5',
+            value:
+              'Safari may evict client-side script-writable storage after periods of inactivity, and server snapshots enable recovery on other devices',
+            baseVersion: 0,
+            deviceId: 'dev-r1-check',
+            epoch: 1,
+            offlineMs: 300_000,
+            offlineTotalAtOpMs: 450_000,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+    expect(splitBudgetRes.status()).toBe(200);
+    const splitJson = (await splitBudgetRes.json()) as {
+      results: Array<{ status: string; flagged?: boolean; reason?: string }>;
+    };
+    expect(splitJson.results[0].status).toBe('APPLIED');
+    expect(splitJson.results[1].status).toBe('APPLIED');
+    expect(splitJson.results[0].flagged).toBe(false);
+    expect(splitJson.results[1].flagged).toBe(true);
+    expect(splitJson.results[1].reason).toContain('offline_budget_exceeded');
+
+    // R2 UI maxWords hard truncation + health DB verification
+    const healthRes = await request.get('/api/ready');
+    expect(healthRes.status()).toBe(200);
+    const healthJson = (await healthRes.json()) as { ok: boolean; db: string };
+    expect(healthJson.ok).toBe(true);
+    expect(healthJson.db).toBe('connected');
+
+    const r2Ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const r2Page = await r2Ctx.newPage();
+    await r2Page.goto('/signin');
+    await r2Page.evaluate(
+      async ({ email }) => {
+        await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password: 'password123', deviceId: 'dev-r1-check' }),
+        });
+      },
+      { email: valCandEmail }
+    );
+    await r2Page.goto(`/attempt/${r1Attempt.id}`);
+    const r2TakeoverBtn = r2Page.getByTestId('confirm-takeover-btn');
+    await expect(r2TakeoverBtn).toBeVisible({ timeout: 5000 });
+    await r2TakeoverBtn.click();
+    await expect(r2TakeoverBtn).toBeHidden();
+    await r2Page.getByRole('button', { name: /^Question 7,/ }).click();
+    const longPaste = Array.from({ length: 160 }, (_, idx) => `word${idx + 1}`).join(' ');
+    await r2Page.locator('textarea').first().fill(longPaste);
+    await expect(
+      r2Page.getByTestId('word-counter-test-frontend-systems-q7')
+    ).toContainText('120 words');
+    await r2Ctx.close();
   });
 });

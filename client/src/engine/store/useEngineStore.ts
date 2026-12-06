@@ -44,9 +44,13 @@ export interface EngineState {
   offlineUsedMs: number;
   offlineBudgetSec: number;
 
-  // Conflicts & active session context
+  // Conflicts, rejections & active session context
   conflicts: ConflictRecordDTO[];
   pendingConflictsCount: number;
+  rejectedOps: Record<
+    string,
+    { fieldKey: string; entityId: string; reason: string; timestamp: number }
+  >;
   activeWorkflow: string;
   activeEntityId: string | null;
   activeStep: number;
@@ -79,6 +83,8 @@ export interface EngineState {
     offlineBudgetSec?: number;
   }) => void;
   setConflicts: (conflicts: ConflictRecordDTO[]) => void;
+  setRejectedOp: (fieldKey: string, entityId: string, reason: string) => void;
+  clearRejectedOp: (fieldKey: string) => void;
   setActiveSession: (patch: {
     workflow?: string;
     entityId?: string | null;
@@ -116,6 +122,7 @@ export const useEngineStore = create<EngineState>((set) => ({
 
   conflicts: [],
   pendingConflictsCount: 0,
+  rejectedOps: {},
   activeWorkflow: 'home',
   activeEntityId: null,
   activeStep: 0,
@@ -149,7 +156,13 @@ export const useEngineStore = create<EngineState>((set) => ({
     })),
   setSocketConnected: (socketConnected) => set({ socketConnected }),
   setSyncState: (syncState, error = null) =>
-    set({ syncState, lastError: error }),
+    set((s) => {
+      const hasRejections = Object.keys(s.rejectedOps).length > 0;
+      if (hasRejections && syncState === 'saved') {
+        return { syncState: 'error', lastError: error ?? s.lastError };
+      }
+      return { syncState, lastError: error };
+    }),
   setForcedPillState: (forcedPillState) => set({ forcedPillState }),
   setLastSyncAt: (lastSyncAt) => set({ lastSyncAt }),
   setClockOffsetMs: (clockOffsetMs) => set({ clockOffsetMs }),
@@ -158,17 +171,46 @@ export const useEngineStore = create<EngineState>((set) => ({
   setConflicts: (conflicts) =>
     set((s) => {
       const pending = conflicts.filter((c) => c.resolution === 'PENDING').length;
+      const hasRejections = Object.keys(s.rejectedOps).length > 0;
       return {
         conflicts,
         pendingConflictsCount: pending,
-        syncState:
-          pending === 0 && s.syncState === 'needs_attention'
+        syncState: hasRejections
+          ? 'error'
+          : pending === 0 && s.syncState === 'needs_attention'
             ? s.online
               ? 'saved'
               : 'offline'
             : pending > 0 && s.syncState === 'saved'
               ? 'needs_attention'
               : s.syncState,
+      };
+    }),
+  setRejectedOp: (fieldKey, entityId, reason) =>
+    set((s) => ({
+      rejectedOps: {
+        ...s.rejectedOps,
+        [fieldKey]: { fieldKey, entityId, reason, timestamp: Date.now() },
+      },
+      syncState: 'error',
+      lastError: reason,
+    })),
+  clearRejectedOp: (fieldKey) =>
+    set((s) => {
+      if (!s.rejectedOps[fieldKey]) return s;
+      const next = { ...s.rejectedOps };
+      delete next[fieldKey];
+      const stillHasRejections = Object.keys(next).length > 0;
+      return {
+        rejectedOps: next,
+        lastError: stillHasRejections ? s.lastError : null,
+        syncState: stillHasRejections
+          ? 'error'
+          : s.online
+            ? s.pendingConflictsCount > 0
+              ? 'needs_attention'
+              : 'saved'
+            : 'offline',
       };
     }),
   setActiveSession: (patch) =>

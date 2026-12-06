@@ -4,6 +4,7 @@ import {
   evaluateFieldOperation,
   evaluateTimingAndBudget,
   getFieldPolicy,
+  isOpOverOfflineBudget,
   threeWayMerge,
 } from './index.js';
 
@@ -76,6 +77,52 @@ describe('Server Deadline & Timing/Offline Budget', () => {
     expect(overBudget.isOverOfflineBudget).toBe(true);
     expect(overBudget.isFlagged).toBe(true);
     expect(overBudget.reasons).toContain('offline_budget_exceeded');
+  });
+
+  it('flags only post-budget ops during a 15-minute outage with a 10-minute budget and flags nothing under budget', () => {
+    const op1Flagged = isOpOverOfflineBudget({
+      preBatchOfflineUsedMs: 0,
+      offlineBudgetSec: 600,
+      opOfflineMs: 120_000,
+      opCumulativeOfflineMs: 120_000,
+      serverMeasuredOfflineMs: 900_000,
+      totalClientOfflineMs: 900_000,
+      batchAfterChargeMs: 900_000,
+    });
+    const op2Flagged = isOpOverOfflineBudget({
+      preBatchOfflineUsedMs: 0,
+      offlineBudgetSec: 600,
+      opOfflineMs: 780_000,
+      opCumulativeOfflineMs: 900_000,
+      serverMeasuredOfflineMs: 900_000,
+      totalClientOfflineMs: 900_000,
+      batchAfterChargeMs: 900_000,
+    });
+    expect(op1Flagged).toBe(false);
+    expect(op2Flagged).toBe(true);
+
+    expect(
+      isOpOverOfflineBudget({
+        preBatchOfflineUsedMs: 0,
+        offlineBudgetSec: 600,
+        opOfflineMs: 120_000,
+        opCumulativeOfflineMs: 120_000,
+        serverMeasuredOfflineMs: 300_000,
+        totalClientOfflineMs: 300_000,
+        batchAfterChargeMs: 300_000,
+      })
+    ).toBe(false);
+    expect(
+      isOpOverOfflineBudget({
+        preBatchOfflineUsedMs: 0,
+        offlineBudgetSec: 600,
+        opOfflineMs: 180_000,
+        opCumulativeOfflineMs: 300_000,
+        serverMeasuredOfflineMs: 300_000,
+        totalClientOfflineMs: 300_000,
+        batchAfterChargeMs: 300_000,
+      })
+    ).toBe(false);
   });
 });
 

@@ -98,10 +98,11 @@ test.describe('SavePoint Two-Device & Offline StateSync E2E', () => {
     await pageB.getByTestId('demo-candidate-btn').click();
     await expect(pageB).toHaveURL(/\/home/);
 
-    // Resume card should appear on Device B with named restored state types
+    // Resume card should appear on Device B with named restored state types & permissions
     await expect(pageB.getByTestId('resume-card')).toBeVisible();
     await expect(pageB.getByTestId('resume-restored-types')).toContainText(/Restored:/i);
     await expect(pageB.getByTestId('resume-restored-types')).toContainText(/offline used/i);
+    await expect(pageB.getByTestId('resume-permissions')).toContainText(/role: candidate/i);
     await pageB.getByTestId('resume-here-btn').click();
     await expect(pageB).toHaveURL(/\/attempt\//);
 

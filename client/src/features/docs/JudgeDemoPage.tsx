@@ -37,6 +37,7 @@ export function JudgeDemoPage() {
         online?: boolean;
         epoch?: number;
         outboxCount?: number;
+        lastSyncAt?: number | null;
       };
       if (msg?.type !== 'savepoint:demo-telemetry') return;
 
@@ -49,7 +50,12 @@ export function JudgeDemoPage() {
           if (msg.online === false) {
             next.laptopDroppedOffline = true;
           }
-          if (prev.laptopDroppedOffline && msg.online === true && (msg.outboxCount ?? 0) === 0) {
+          if (
+            prev.laptopDroppedOffline &&
+            msg.online === true &&
+            (msg.outboxCount ?? 0) === 0 &&
+            Boolean(msg.lastSyncAt)
+          ) {
             next.laptopReconciled = true;
           }
         }
@@ -68,14 +74,6 @@ export function JudgeDemoPage() {
     const nextOffline = isLaptop ? !laptopOffline : !tabletOffline;
     if (isLaptop) {
       setLaptopOffline(nextOffline);
-      if (nextOffline) {
-        setChecklist((prev) => ({ ...prev, laptopDroppedOffline: true }));
-      } else {
-        setChecklist((prev) => ({
-          ...prev,
-          laptopReconciled: prev.laptopDroppedOffline ? true : prev.laptopReconciled,
-        }));
-      }
     } else {
       setTabletOffline(nextOffline);
     }
@@ -171,21 +169,19 @@ export function JudgeDemoPage() {
 
       <div
         data-testid="demo-guided-checklist"
+        aria-label="Live two-device telemetry checklist"
         className="border-b border-border bg-surface-2 px-4 sm:px-6 py-2.5 text-[12px] flex flex-wrap items-center gap-2.5 sm:gap-3"
       >
         {guidedSteps.map((step) => {
           const done = checklist[step.key];
           return (
-            <button
+            <span
               key={step.key}
-              type="button"
-              onClick={() =>
-                setChecklist((prev) => ({ ...prev, [step.key]: !prev[step.key] }))
-              }
-              className={`inline-flex items-center gap-1.5 rounded-pill border px-2.5 py-1 transition-colors cursor-pointer ${
+              aria-checked={done}
+              className={`inline-flex items-center gap-1.5 rounded-pill border px-2.5 py-1 transition-colors ${
                 done
                   ? 'border-state-saved-fg/40 bg-state-saved-bg text-state-saved-fg font-medium'
-                  : 'border-border bg-surface text-text-2 hover:text-text'
+                  : 'border-border bg-surface text-text-2'
               }`}
             >
               {done ? (
@@ -196,7 +192,7 @@ export function JudgeDemoPage() {
               <span>
                 {step.num}. {step.label}
               </span>
-            </button>
+            </span>
           );
         })}
       </div>

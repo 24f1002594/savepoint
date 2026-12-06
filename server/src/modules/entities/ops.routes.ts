@@ -3,6 +3,7 @@ import { Prisma, type Role } from '@prisma/client';
 import {
   evaluateFieldOperation,
   evaluateTimingAndBudget,
+  isOpOverOfflineBudget,
   opsBatchSchema,
   type OpBatchResult,
   type SyncOp,
@@ -235,6 +236,10 @@ interface BatchProcessContext {
   userRole: Role;
   batchClientOfflineByKey: Map<string, number>;
   chargedOfflineForBatchKey: Set<string>;
+  preBatchOfflineByAttempt: Map<string, number>;
+  runningClientOfflineByKey: Map<string, number>;
+  serverMeasuredByKey: Map<string, number>;
+  batchAfterChargeByKey: Map<string, number>;
   offlineBatchLoggedForAttempt: Set<string>;
   expiredAttemptsToFinalize: Set<string>;
 }
@@ -396,8 +401,20 @@ async function processOpInTransaction(
     currentActiveDeviceId = attempt.activeDeviceId;
 
     const nowMs = Date.now();
+    if (!ctx.preBatchOfflineByAttempt.has(attempt.id)) {
+      ctx.preBatchOfflineByAttempt.set(attempt.id, attempt.offlineUsedMs);
+    }
+    const preBatchOfflineUsedMs =
+      ctx.preBatchOfflineByAttempt.get(attempt.id) ?? attempt.offlineUsedMs;
+
+    // Track client running offline duration across valid ops in this (attemptId, deviceId) batch
+    const nextRunningClientOffline =
+      (ctx.runningClientOfflineByKey.get(attemptBatchKey) ?? 0) + op.offlineMs;
+    ctx.runningClientOfflineByKey.set(attemptBatchKey, nextRunningClientOffline);
+    const opCumulativeOfflineMs = op.offlineTotalAtOpMs ?? nextRunningClientOffline;
+
     // Independently compute server-observed disconnect duration once per (attemptId, deviceId) batch
-    let serverMeasuredOfflineMs = 0;
+    let serverMeasuredOfflineMs = ctx.serverMeasuredByKey.get(attemptBatchKey) ?? 0;
     const shouldChargeBatchOffline = !ctx.chargedOfflineForBatchKey.has(attemptBatchKey);
     if (shouldChargeBatchOffline && attempt.activeDeviceId === op.deviceId) {
       if (attempt.serverOfflineStartedAt) {
@@ -411,6 +428,7 @@ async function processOpInTransaction(
           serverMeasuredOfflineMs = gapMs;
         }
       }
+      ctx.serverMeasuredByKey.set(attemptBatchKey, serverMeasuredOfflineMs);
     }
 
     const totalClientOfflineMs =
@@ -429,6 +447,21 @@ async function processOpInTransaction(
       cumulativeOfflineMs: attempt.offlineUsedMs,
       opOfflineMs: opOfflineToChargeMs,
       offlineBudgetSec: attempt.test.offlineBudgetSec,
+    });
+
+    const batchAfterChargeMs = shouldChargeBatchOffline
+      ? timing.nextCumulativeOfflineMs
+      : (ctx.batchAfterChargeByKey.get(attemptBatchKey) ?? attempt.offlineUsedMs);
+    ctx.batchAfterChargeByKey.set(attemptBatchKey, batchAfterChargeMs);
+
+    const overBudgetThisOp = isOpOverOfflineBudget({
+      preBatchOfflineUsedMs,
+      offlineBudgetSec: attempt.test.offlineBudgetSec,
+      opOfflineMs: op.offlineMs,
+      opCumulativeOfflineMs,
+      serverMeasuredOfflineMs,
+      totalClientOfflineMs,
+      batchAfterChargeMs,
     });
 
     await tx.attempt.update({
@@ -465,12 +498,13 @@ async function processOpInTransaction(
       });
     }
 
-    if (timing.isFlagged || attemptExpiredAfterDeadline) {
+    const opFlaggedLate = timing.isLate || attemptExpiredAfterDeadline;
+    if (opFlaggedLate || overBudgetThisOp) {
       isFlagged = true;
       const reasons = Array.from(
         new Set([
-          ...timing.reasons,
-          ...(attemptExpiredAfterDeadline ? ['past_deadline_grace'] : []),
+          ...(opFlaggedLate ? ['past_deadline_grace'] : []),
+          ...(overBudgetThisOp ? ['offline_budget_exceeded'] : []),
         ])
       );
       flagReason = reasons.join(', ');
@@ -487,7 +521,8 @@ async function processOpInTransaction(
           metadata: {
             fieldKey: op.fieldKey,
             reasons,
-            offlineMs: Math.round(opOfflineToChargeMs),
+            offlineMs: Math.round(op.offlineMs || opOfflineToChargeMs),
+            cumulativeAtOpMs: Math.round(preBatchOfflineUsedMs + opCumulativeOfflineMs),
           },
         },
       });
@@ -850,6 +885,10 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
         userRole,
         batchClientOfflineByKey,
         chargedOfflineForBatchKey: new Set<string>(),
+        preBatchOfflineByAttempt: new Map<string, number>(),
+        runningClientOfflineByKey: new Map<string, number>(),
+        serverMeasuredByKey: new Map<string, number>(),
+        batchAfterChargeByKey: new Map<string, number>(),
         offlineBatchLoggedForAttempt: new Set<string>(),
         expiredAttemptsToFinalize: new Set<string>(),
       };
@@ -859,10 +898,28 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
 
       for (const rawOp of parsed.data.ops) {
         const op = { ...rawOp, value: rawOp.value ?? null };
-        const outcome = await processOpInTransaction(tx, op, ctx);
-        txResults.push(outcome.result);
-        if (outcome.broadcast) {
-          txBroadcasts.push(outcome.broadcast);
+        // Isolate per-op database errors inside a Postgres SAVEPOINT so one failing op
+        // returns REJECTED without rolling back earlier or later valid operations in the batch.
+        await tx.$executeRawUnsafe('SAVEPOINT sp_op');
+        try {
+          const outcome = await processOpInTransaction(tx, op, ctx);
+          await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_op');
+          txResults.push(outcome.result);
+          if (outcome.broadcast) {
+            txBroadcasts.push(outcome.broadcast);
+          }
+        } catch (opErr) {
+          await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT sp_op');
+          await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_op');
+          txResults.push({
+            opId: op.opId,
+            entityType: op.entityType,
+            entityId: op.entityId,
+            fieldKey: op.fieldKey,
+            status: 'REJECTED',
+            appliedVersion: 0,
+            reason: opErr instanceof Error ? opErr.message : 'Operation could not be applied.',
+          });
         }
       }
 
@@ -872,7 +929,7 @@ opsRouter.post('/ops/batch', apiWriteRateLimiter, requireAuth, async (req: Authe
 
       return { results: txResults, broadcasts: txBroadcasts };
     },
-    { timeout: 15_000 }
+    { timeout: 30_000 }
   );
 
   for (const broadcast of broadcasts) {

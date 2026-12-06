@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
-const SCREENSHOTS_DIR = path.resolve(process.cwd(), '../docs/screenshots');
+const SCREENSHOTS_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../docs/screenshots'
+);
 
 test.describe('Design QA, 3-Way Merge, Keyboard Flow, Crash Benchmark & Screenshots', () => {
   test('three-way merge resolution, keyboard-only attempt flow, 5x crash recovery benchmark, and screenshots', async ({
@@ -204,6 +208,31 @@ test.describe('Design QA, 3-Way Merge, Keyboard Flow, Crash Benchmark & Screensh
     console.log('--- 5x CRASH RECOVERY BENCHMARK ---');
     console.log(`Recovery rate: ${crashSuccesses}/5 (${(crashSuccesses / 5) * 100}%)`);
     console.log(`Cold offline reload restore times (ms): ${crashRestoreTimesMs.join(', ')}`);
+
+    // --- 6. R15 Responsive Width (360px & 768px) + Light/Dark + Accessibility Verification ---
+    for (const width of [360, 768]) {
+      const qaCtx = await browser.newContext({ viewport: { width, height: 800 } });
+      const qaPage = await qaCtx.newPage();
+      await qaPage.goto('/signin');
+      for (const theme of ['light', 'dark'] as const) {
+        if (theme === 'dark') {
+          await qaPage.getByRole('button', { name: /Switch to dark theme/i }).click();
+        }
+        const overflow = await qaPage.evaluate(
+          () => document.documentElement.scrollWidth > window.innerWidth
+        );
+        expect(overflow, `Unexpected horizontal overflow on /signin at ${width}px (${theme})`).toBe(false);
+      }
+      await qaPage.getByTestId('demo-candidate-btn').click();
+      await expect(qaPage).toHaveURL(/\/home/);
+      const homeOverflow = await qaPage.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth
+      );
+      expect(homeOverflow, `Unexpected horizontal overflow on /home at ${width}px`).toBe(false);
+      await qaPage.goto('/demo');
+      await expect(qaPage.getByTestId('demo-guided-checklist')).toBeVisible();
+      await qaCtx.close();
+    }
 
     await ctx1.close();
     await ctx2.close();

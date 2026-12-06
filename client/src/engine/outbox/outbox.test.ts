@@ -31,6 +31,7 @@ vi.mock('sonner', () => ({
     success: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
+    warning: vi.fn(),
   },
 }));
 
@@ -83,8 +84,9 @@ describe('Client Outbox Engine', () => {
     metaStore.clear();
     apiFetchMock.mockReset();
     const { useEngineStore } = await import('@/engine/store/useEngineStore');
-    const { resetOfflineWatermark } = await import('./outbox');
+    const { resetOfflineWatermark, resetOutboxFailureTracking } = await import('./outbox');
     resetOfflineWatermark();
+    resetOutboxFailureTracking();
     useEngineStore.setState({
       online: true,
       syncState: 'saved',
@@ -93,6 +95,7 @@ describe('Client Outbox Engine', () => {
       offlineUsedMs: 0,
       pendingConflictsCount: 0,
       conflicts: [],
+      rejectedOps: {},
     });
   });
 
@@ -225,5 +228,230 @@ describe('Client Outbox Engine', () => {
     expect(callCount).toBe(2);
     expect(remaining).toHaveLength(0);
     expect(useEngineStore.getState().syncState).toBe('saved');
+  });
+
+  it('tracks REJECTED ops in store without showing saved, and clears rejection on subsequent APPLIED edit', async () => {
+    const { useEngineStore } = await import('@/engine/store/useEngineStore');
+    const { enqueueFieldChange, flushOutbox } = await import('./outbox');
+
+    let rejectNext = true;
+    apiFetchMock.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url !== '/api/ops/batch') return Promise.resolve({});
+      const body = JSON.parse(String(opts?.body ?? '{}')) as { ops: SyncOp[] };
+      return Promise.resolve({
+        results: body.ops.map((op) =>
+          rejectNext
+            ? {
+                opId: op.opId,
+                entityType: op.entityType,
+                entityId: op.entityId,
+                fieldKey: op.fieldKey,
+                status: 'REJECTED' as const,
+                appliedVersion: 0,
+                reason: 'Answer exceeds maximum 120 word limit.',
+              }
+            : {
+                opId: op.opId,
+                entityType: op.entityType,
+                entityId: op.entityId,
+                fieldKey: op.fieldKey,
+                status: 'APPLIED' as const,
+                appliedVersion: 1,
+              }
+        ),
+        serverTime: new Date().toISOString(),
+      });
+    });
+
+    enqueueFieldChange(
+      {
+        entityType: 'attempt',
+        entityId: 'att-r2',
+        fieldKey: 'answer.q7',
+        value: 'Over-limit draft',
+        epoch: 1,
+      },
+      true
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    await flushOutbox();
+
+    expect(useEngineStore.getState().rejectedOps['answer.q7']?.reason).toContain('120 word');
+    expect(useEngineStore.getState().syncState).toBe('error');
+
+    rejectNext = false;
+    enqueueFieldChange(
+      {
+        entityType: 'attempt',
+        entityId: 'att-r2',
+        fieldKey: 'answer.q7',
+        value: 'Concise valid draft',
+        epoch: 1,
+      },
+      true
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    await flushOutbox();
+
+    expect(useEngineStore.getState().rejectedOps['answer.q7']).toBeUndefined();
+    expect(useEngineStore.getState().syncState).toBe('saved');
+  });
+
+  it('chunks 60 queued ops into 3 sequential batches of 25, 25, 10 and isolates a failing op after 3 failures', async () => {
+    const { useEngineStore } = await import('@/engine/store/useEngineStore');
+    const { enqueueFieldChange, flushOutbox, refreshOutboxState } = await import('./outbox');
+
+    const batchSizes: number[] = [];
+    apiFetchMock.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url !== '/api/ops/batch') return Promise.resolve({});
+      const body = JSON.parse(String(opts?.body ?? '{}')) as { ops: SyncOp[] };
+      batchSizes.push(body.ops.length);
+      return Promise.resolve({
+        results: body.ops.map((op) => ({
+          opId: op.opId,
+          entityType: op.entityType,
+          entityId: op.entityId,
+          fieldKey: op.fieldKey,
+          status: 'APPLIED' as const,
+          appliedVersion: op.baseVersion + 1,
+        })),
+        serverTime: new Date().toISOString(),
+      });
+    });
+
+    useEngineStore.getState().setOnline(false);
+    for (let i = 1; i <= 60; i += 1) {
+      enqueueFieldChange(
+        {
+          entityType: 'attempt',
+          entityId: 'att-batch',
+          fieldKey: `answer.q${i}`,
+          value: `Val ${i}`,
+          epoch: 1,
+        },
+        true
+      );
+    }
+    await new Promise((r) => setTimeout(r, 40));
+    expect(await refreshOutboxState()).toHaveLength(60);
+
+    useEngineStore.getState().setOnline(true);
+    await flushOutbox();
+
+    expect(batchSizes).toEqual([25, 25, 10]);
+    expect(await refreshOutboxState()).toHaveLength(0);
+    expect(useEngineStore.getState().syncState).toBe('saved');
+
+    // Now test 3-failure single-op isolation fallback
+    apiFetchMock.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url !== '/api/ops/batch') return Promise.resolve({});
+      const body = JSON.parse(String(opts?.body ?? '{}')) as { ops: SyncOp[] };
+      if (body.ops.some((op) => op.fieldKey === 'answer.poison')) {
+        return Promise.reject(new Error('Simulated DB constraint failure'));
+      }
+      return Promise.resolve({
+        results: body.ops.map((op) => ({
+          opId: op.opId,
+          entityType: op.entityType,
+          entityId: op.entityId,
+          fieldKey: op.fieldKey,
+          status: 'APPLIED' as const,
+          appliedVersion: op.baseVersion + 1,
+        })),
+        serverTime: new Date().toISOString(),
+      });
+    });
+
+    useEngineStore.getState().setOnline(false);
+    enqueueFieldChange(
+      { entityType: 'attempt', entityId: 'att-iso', fieldKey: 'answer.poison', value: 'bad', epoch: 1 },
+      true
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    enqueueFieldChange(
+      { entityType: 'attempt', entityId: 'att-iso', fieldKey: 'answer.healthy', value: 'good', epoch: 1 },
+      true
+    );
+    await new Promise((r) => setTimeout(r, 15));
+
+    useEngineStore.getState().setOnline(true);
+    // Fail 1, 2, 3 -> switches to single-op mode, 4th call isolates poison op & flushes healthy op cleanly
+    await flushOutbox();
+    await flushOutbox();
+    await flushOutbox();
+    await flushOutbox();
+
+    expect(await refreshOutboxState()).toHaveLength(0);
+    expect(useEngineStore.getState().rejectedOps['answer.poison']).toBeDefined();
+    expect(entitiesStore.get('attempt:att-iso:answer.healthy')?.version).toBe(1);
+  });
+
+  it('does not delete an in-flight op during same-field coalescing and advances post-flight baseVersion', async () => {
+    const { enqueueFieldChange, flushOutbox, refreshOutboxState } = await import('./outbox');
+
+    let releaseFirst!: (v: { results: OpBatchResult[]; serverTime: string }) => void;
+    const sentOps: SyncOp[][] = [];
+
+    apiFetchMock.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url !== '/api/ops/batch') return Promise.resolve({});
+      const body = JSON.parse(String(opts?.body ?? '{}')) as { ops: SyncOp[] };
+      sentOps.push(body.ops);
+      if (sentOps.length === 1) {
+        return new Promise((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve({
+        results: body.ops.map((op) => ({
+          opId: op.opId,
+          entityType: op.entityType,
+          entityId: op.entityId,
+          fieldKey: op.fieldKey,
+          status: 'APPLIED' as const,
+          appliedVersion: op.baseVersion + 1,
+        })),
+        serverTime: new Date().toISOString(),
+      });
+    });
+
+    enqueueFieldChange(
+      { entityType: 'candidate_details', entityId: 'u-r12', fieldKey: 'college', value: 'First', epoch: 1 },
+      true
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    expect(sentOps).toHaveLength(1);
+    const firstOp = sentOps[0][0];
+
+    // Edit SAME field while firstOp is still in flight -> must NOT delete firstOp
+    enqueueFieldChange(
+      { entityType: 'candidate_details', entityId: 'u-r12', fieldKey: 'college', value: 'Second', epoch: 1 },
+      true
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    expect(outboxStore.has(firstOp.opId)).toBe(true);
+    expect(outboxStore.size).toBe(2);
+
+    releaseFirst({
+      results: [
+        {
+          opId: firstOp.opId,
+          entityType: 'candidate_details',
+          entityId: 'u-r12',
+          fieldKey: 'college',
+          status: 'APPLIED',
+          appliedVersion: 1,
+        },
+      ],
+      serverTime: new Date().toISOString(),
+    });
+
+    await flushOutbox();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(sentOps).toHaveLength(2);
+    // Second op must have been bumped to baseVersion = 1 (from firstOp's APPLIED version)
+    expect(sentOps[1][0].baseVersion).toBe(1);
+    expect(sentOps[1][0].value).toBe('Second');
+    expect(await refreshOutboxState()).toHaveLength(0);
   });
 });
