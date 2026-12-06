@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: savepoint
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build && npx prisma generate --schema server/prisma/schema.prisma
+    startCommand: npx prisma db push --schema server/prisma/schema.prisma && npm run db:seed && npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false # Provide Neon PostgreSQL or Render Postgres connection string

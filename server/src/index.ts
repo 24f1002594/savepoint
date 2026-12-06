@@ -35,6 +35,9 @@ const configuredOrigins = new Set(
 if (process.env.PUBLIC_URL) {
   configuredOrigins.add(process.env.PUBLIC_URL.trim());
 }
+if (process.env.RENDER_EXTERNAL_URL) {
+  configuredOrigins.add(process.env.RENDER_EXTERNAL_URL.trim());
+}
 
 function isAllowedOrigin(
   origin: string | undefined,

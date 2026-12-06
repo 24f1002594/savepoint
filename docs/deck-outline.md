@@ -7,8 +7,8 @@ Use these 5 structured sections directly when building your Google Slides / Powe
 ## Slide 1 · Basic Information
 - **Project Title:** SavePoint — *Assessments that never lose your place.*
 - **Track & Challenge:** Web Development · `SNH-WD-01 (StateSync Web)`
-- **Participant Name:** *[Fill in Full Name]*
-- **Project ID:** *[Fill in issued SNH'26 Project ID]*
+- **Participant Name:** Ravi Kumar K
+- **Registration / Project ID:** `SNH-7P6PKZ8J` (Issued 28 Nov 2026)
 - **Live Demo URL (session tunnel) & Repo:** `https://already-perception-parish-mineral.trycloudflare.com` (`/demo` simulator · local `http://localhost:4000` · demo accounts in `README.md`)
 
 ---
@@ -40,12 +40,12 @@ Use these 5 structured sections directly when building your Google Slides / Powe
 - **Database:** PostgreSQL (Neon-ready) with Prisma ORM; 12 models (`User`, `Device`, `Test`, `Question`, `MediaAsset`, `Attempt`, `EntityField`, `AttemptEvent`, `OpsLog`, `Conflict`, `RefreshSession`, `SessionSnapshot`) + targeted indexes.
 - **APIs & Third-Party Disclosure:** Self-contained REST + Socket.IO; zero external LLM/paid API dependencies; third-party OSS libraries disclosed in `README.md`.
 - **Auth & Authorization:** JWT in memory + rotating `HttpOnly` refresh cookie (`RefreshSession`), signed `savepoint_media` cookies, `bcrypt` password hashing, `CANDIDATE` / `RECRUITER` role middleware, `express-rate-limit` on auth/writes.
-- **Hosting & Scalability:** Single-process Node + Socket.IO (`0.63 KB` snapshots) with PostgreSQL advisory locks; horizontal multi-node Socket.IO (`@socket.io/redis-adapter`) documented as post-hackathon scale-out path.
+- **Hosting & Scalability:** Single-process Node + Socket.IO (`0.63 KB` snapshots) with single-transaction deadlock-ordered PostgreSQL advisory locks (`render.yaml` Blueprint ready for Render + PostgreSQL); horizontal multi-node Socket.IO (`@socket.io/redis-adapter`) documented as post-hackathon scale-out path.
 - **Performance & Testing:**
-  - `5 ms – 9 ms` in-app snapshot restore; `82 – 88 ms` (median `84 ms`) local / `112 ms` live tunnel cold offline reload restore.
+  - `4 ms – 8 ms` in-app snapshot restore; `84 – 114 ms` (median `92 ms`) local / `106 ms` live tunnel cold offline reload restore.
   - `100% (5/5)` repeated offline crash recovery rate.
-  - `8 ms – 16 ms` delta operation sync & offline reconciliation; `39 ms` live-tunnel reconnect + revalidation.
-  - `9/9` shared unit tests, `7/7` server invariant tests, `9/9` Playwright E2E/QA tests across `7` specs passing (`32.1s`, `0` console errors).
+  - `9 ms – 16 ms` delta operation sync & offline reconciliation; `41 ms` live-tunnel reconnect + revalidation.
+  - `9/9` shared unit tests, `7/7` server invariant tests, `2/2` client outbox concurrency tests (`18/18`), plus `9/9` Playwright E2E/QA tests across `7` specs passing (`32.4s`, `0` console errors).
 
 ---
 
