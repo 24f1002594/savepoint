@@ -43,7 +43,7 @@
 
 ## 4:30 – 4:45 · Measured Numbers & Six Expected Outputs
 - **Visual:** Slide showing the measured Playwright + State Inspector telemetry table (from `README.md`) and ticking off all 6 challenge expected outputs.
-- **Voiceover:** Cite the exact observed metrics: `2–8 ms` in-app restore, `87 ms` median (`110 ms` live tunnel) cold offline reload restore, `100% (5/5)` crash recovery, `9–16 ms` delta sync & reconciliation, `0.64 KB` snapshot payload, `48 ms` reconnect/revalidate, and `22/22` unit tests + `9/9` E2E specs passing.
+- **Voiceover:** Cite the exact observed metrics: `2–8 ms` in-app restore, `85 ms` median (`114 ms` live tunnel) cold offline reload restore, `100% (5/5)` crash recovery, `10–16 ms` delta sync & reconciliation, `0.64 KB` snapshot payload, `47 ms` reconnect/revalidate, Lighthouse `100/100/100/100`, and `22/22` unit tests + `9/9` E2E specs passing.
 
 ## 4:45 – 5:00 · Differentiators & Close
 - **Voiceover:**

@@ -856,6 +856,117 @@ test.describe('Security Fixes & Extended Rule Implementations', () => {
     await expect(
       r2Page.getByTestId('word-counter-test-frontend-systems-q7')
     ).toContainText('120 words');
+    await r2Page.waitForTimeout(450);
+
+    // Force a REJECTED server response on Q7 and verify error UI surfaces & StatePill refuses "saved"
+    await r2Page.route('**/api/ops/batch', async (route) => {
+      const reqBody = JSON.parse(route.request().postData() || '{}') as {
+        ops?: Array<{ opId: string; entityType: string; entityId: string; fieldKey: string }>;
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          results: (reqBody.ops ?? []).map((o) => ({
+            opId: o.opId,
+            entityType: o.entityType,
+            entityId: o.entityId,
+            fieldKey: o.fieldKey,
+            status: 'REJECTED',
+            appliedVersion: 0,
+            reason: 'Forced test server rejection',
+          })),
+          serverTime: new Date().toISOString(),
+        }),
+      });
+    });
+
+    await r2Page.locator('textarea').first().fill('Valid short answer hitting forced server rejection.');
+    await expect(
+      r2Page.getByTestId('rejection-error-test-frontend-systems-q7')
+    ).toContainText('Answer not saved: Forced test server rejection', { timeout: 5000 });
+    await expect(r2Page.getByTestId('state-pill')).toHaveAttribute('data-state', 'error');
+
+    await r2Page.unroute('**/api/ops/batch');
+    await r2Page.locator('textarea').first().fill('Valid short answer accepted cleanly after retry.');
+    await expect(
+      r2Page.getByTestId('rejection-error-test-frontend-systems-q7')
+    ).toBeHidden({ timeout: 5000 });
+    await expect(r2Page.getByTestId('state-pill')).toHaveAttribute('data-state', 'saved', {
+      timeout: 5000,
+    });
     await r2Ctx.close();
+
+    // 7. R3 Postgres SAVEPOINT isolation: a SQL UTF-8 null-byte error in op #2 rolls back ONLY op #2 while op #1 and op #3 still commit
+    const meBeforeRes = await request.get('/api/auth/me', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+    });
+    const meBeforeJson = (await meBeforeRes.json()) as {
+      user: { id: string };
+      detailFields: Array<{ fieldKey: string; version: number }>;
+    };
+    const verCollege = meBeforeJson.detailFields.find((f) => f.fieldKey === 'college')?.version ?? 1;
+    const verBranch = meBeforeJson.detailFields.find((f) => f.fieldKey === 'branch')?.version ?? 1;
+    const verName = meBeforeJson.detailFields.find((f) => f.fieldKey === 'name')?.version ?? 1;
+
+    const savepointBatchRes = await request.post('/api/ops/batch', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+      data: {
+        ops: [
+          {
+            opId: `sp-1-${Date.now()}`,
+            entityType: 'candidate_details',
+            entityId: meBeforeJson.user.id,
+            fieldKey: 'college',
+            value: 'Savepoint First Univ',
+            baseVersion: verCollege,
+            deviceId: 'dev-val-1',
+            epoch: 1,
+            offlineMs: 0,
+            clientTs: Date.now(),
+          },
+          {
+            opId: `sp-2-null-${Date.now()}`,
+            entityType: 'candidate_details',
+            entityId: meBeforeJson.user.id,
+            fieldKey: 'branch',
+            value: 'Bad\u0000ByteBranch',
+            baseVersion: verBranch,
+            deviceId: 'dev-val-1',
+            epoch: 1,
+            offlineMs: 0,
+            clientTs: Date.now(),
+          },
+          {
+            opId: `sp-3-${Date.now()}`,
+            entityType: 'candidate_details',
+            entityId: meBeforeJson.user.id,
+            fieldKey: 'name',
+            value: 'Savepoint Recovered Candidate',
+            baseVersion: verName,
+            deviceId: 'dev-val-1',
+            epoch: 1,
+            offlineMs: 0,
+            clientTs: Date.now(),
+          },
+        ],
+      },
+    });
+    expect(savepointBatchRes.status()).toBe(200);
+    const spJson = (await savepointBatchRes.json()) as {
+      results: Array<{ status: string; reason?: string }>;
+    };
+    expect(spJson.results[0].status).toBe('APPLIED');
+    expect(spJson.results[1].status).toBe('REJECTED');
+    expect(spJson.results[2].status).toBe('APPLIED');
+
+    const meAfterRes = await request.get('/api/auth/me', {
+      headers: { Authorization: `Bearer ${valCandToken}` },
+    });
+    const meAfterJson = (await meAfterRes.json()) as {
+      user: { name: string; college: string | null };
+    };
+    expect(meAfterJson.user.college).toBe('Savepoint First Univ');
+    expect(meAfterJson.user.name).toBe('Savepoint Recovered Candidate');
   });
 });

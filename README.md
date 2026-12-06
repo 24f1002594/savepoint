@@ -123,12 +123,12 @@ npm run test:e2e   # Playwright two-device E2E + 3-way merge + 5x crash benchmar
 |---|---|
 | Repeated offline crash recovery rate (5 forced tab-close runs) | `5 / 5 (100%)` |
 | In-app snapshot restore (`lastRestoreMs`, Inspector) | `2 ms – 8 ms` |
-| Cold offline reload restore (5 runs: `84, 87, 84, 87, 99 ms`; live tunnel: `110 ms`) | `87 ms` median local / `110 ms` live tunnel |
-| Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `9 ms` (Device B) / `16 ms` (Device A reconcile) |
-| Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `16 ms` flush / `48 ms` full reconnect revalidate |
+| Cold offline reload restore (5 runs: `85, 90, 85, 81, 89 ms`; live tunnel: `114 ms`) | `85 ms` median local / `114 ms` live tunnel |
+| Delta operation sync latency (`POST /api/ops/batch`, Inspector) | `10 ms` (Device B) / `16 ms` (Device A reconcile) |
+| Offline-to-online outbox reconciliation + revalidation (live tunnel E2E) | `16 ms` flush / `47 ms` full reconnect revalidate |
 | Session snapshot payload size | `0.64 KB` |
-| Automated unit & E2E verification (`vitest` + `playwright`) | `10/10` shared + `7/7` server + `5/5` client (`22/22`); `9/9` E2E tests across `7` specs (`33.7s`, `0` console errors) |
-| Design QA (Light/Dark WCAG AA, `360px`/`768px`/`1280px` width overflow, console errors) | `0` overflow, `0` console errors |
+| Automated unit & E2E verification (`vitest` + `playwright`) | `10/10` shared + `7/7` server + `5/5` client (`22/22`, clean-clone `npm ci` verified); `9/9` E2E specs (`35.9s`) |
+| Lighthouse & Design QA (`/signin`, `360px`/`768px`/`1280px`, Light/Dark) | Lighthouse `100` Perf / `100` A11y / `100` Best Practices / `100` SEO; `0` overflow, `0` console errors |
 
 ### UI & Design System Showcase
 Visit `/docs/design` in the running app to inspect live tokens, typography, all 7 `StatePill` states, and primitives. Screenshots from the automated QA run are stored in `docs/screenshots/`:

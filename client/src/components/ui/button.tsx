@@ -11,12 +11,12 @@ export interface ButtonProps
 
 const variantStyles: Record<NonNullable<ButtonProps['variant']>, string> = {
   primary:
-    'bg-accent text-white hover:bg-accent-hover shadow-sm border border-transparent',
+    'bg-accent text-white dark:text-[#0B0B0C] hover:bg-accent-hover shadow-sm border border-transparent',
   secondary:
     'bg-surface text-text border border-border hover:border-border-strong hover:bg-surface-2',
   ghost: 'bg-transparent text-text-2 hover:text-text hover:bg-surface-2 border border-transparent',
   destructive:
-    'bg-state-error-fg text-white hover:opacity-90 border border-transparent',
+    'bg-state-error-fg text-white dark:text-[#0B0B0C] hover:opacity-90 border border-transparent',
 };
 
 const sizeStyles: Record<NonNullable<ButtonProps['size']>, string> = {
